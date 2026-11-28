@@ -119,7 +119,6 @@ function fillSurroundings(renderer, camera, scale) {
   const vy = camera.y;
   const vw = canvas.width / scale;
   const vh = canvas.height / scale;
-  const surface = SURFACE * TILE;
   const sky = renderer.skyFill;
   const rock = renderer.rockFill;
   if (vy < 0) {
@@ -129,16 +128,6 @@ function fillSurroundings(renderer, camera, scale) {
   if (vy + vh > HEIGHT) {
     ctx.fillStyle = rock;
     ctx.fillRect(vx - 8, HEIGHT, vw + 16, vy + vh - HEIGHT + 8);
-  }
-  if (vx < 0 || vx + vw > WIDTH) {
-    for (const [x0, w0] of [[vx - 8, -vx + 8], [WIDTH, vx + vw - WIDTH + 8]]) {
-      if (w0 <= 0) continue;
-      const top = Math.max(vy - 8, 0);
-      ctx.fillStyle = sky;
-      ctx.fillRect(x0, vy - 8, w0, surface - vy + 8);
-      ctx.fillStyle = rock;
-      ctx.fillRect(x0, top + surface, w0, vy + vh - surface - top + 8);
-    }
   }
 }
 
@@ -155,7 +144,8 @@ export function resizeView(renderer, camera, width, height) {
   camera.sizes = width >= 300 && height >= 214 ? [2, 3, 4] : [1, 2, 3];
   if (!camera.sizes.includes(camera.scale)) camera.scale = camera.sizes[1];
   const step = camera.scale;
-  renderer.canvas.width = Math.max(step, Math.floor(width / step) * step);
+  // 가로가 월드보다 넓으면 월드 폭에 딱 맞춘다(양옆은 페이지 배경으로 액자처럼)
+  renderer.canvas.width = Math.max(step, Math.min(Math.floor(width / step), WIDTH) * step);
   renderer.canvas.height = Math.max(step, Math.floor(height / step) * step);
   renderer.ctx.imageSmoothingEnabled = false;
   constrain(renderer, camera);
