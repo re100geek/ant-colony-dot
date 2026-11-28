@@ -1,0 +1,285 @@
+import {
+  WIDTH, HEIGHT, COLS, ROWS, TILE, SIZE, SURFACE, ENTRY, OPEN, STRIDE, DAY, HATCH_TIME,
+  palette, ROOM_TYPES, index, row, column, center, clamp,
+} from './config.js';
+import { noise, roomAt, roomSpot } from './world.js';
+import { drawSprite, sprite } from './sprites.js';
+
+const bands = [[8, 'topsoil'], [15, 'clay'], [23, 'ochre'], [30, 'stone']];
+const surfacePlants = ['grass', 'clover', 'grass', 'reed', 'flower'];
+
+export function weatherAt(seed, time) {
+  const phase = Math.floor(time / 72);
+  if (!phase) return 'clear';
+  return ['clouds', 'rain', 'clear'][Math.floor(noise(seed, phase, 52) * 3)];
+}
+
+function drawLandscape(ctx, world) {
+  ctx.fillStyle = palette[23];
+  ctx.fillRect(0, 0, WIDTH, SURFACE * TILE);
+  for (let y = 36; y < SURFACE * TILE; y += 4) {
+    for (let x = 0; x < WIDTH; x += 8) drawSprite(ctx, 'sky', x, y, (x + y) % 16 < 8);
+  }
+  for (const [x, y, scale] of [[7, 11, 1], [52, 17, 2], [104, 8, 1], [150, 14, 1], [207, 8, 2]]) {
+    drawSprite(ctx, 'cloud', x, y, false, scale);
+  }
+  for (const [x, y, scale] of [[-20, 31, 4], [26, 36, 3], [61, 31, 4], [106, 36, 3],
+    [140, 27, 5], [192, 34, 4], [231, 36, 3]]) {
+    drawSprite(ctx, 'ridge', x, y, x % 2 === 0, scale);
+  }
+  for (const [x, y, scale] of [[-9, 39, 3], [27, 42, 2], [47, 38, 4], [91, 44, 2],
+    [114, 37, 4], [167, 42, 3], [207, 39, 4]]) {
+    drawSprite(ctx, 'hill', x, y, x % 2 === 0, scale);
+  }
+  ctx.fillStyle = palette[18];
+  ctx.fillRect(0, 52, WIDTH, 4);
+  for (let x = 0; x < COLS; x++) {
+    if (x >= ENTRY - 1 && x <= ENTRY + 1) continue;
+    const name = surfacePlants[Math.floor(noise(world.seed, x, 8) * surfacePlants.length)];
+    drawSprite(ctx, name, x * TILE, 56 - sprite(name).height, x % 2 === 0);
+  }
+  drawSprite(ctx, 'mound', ENTRY * TILE - 3, 51);
+}
+
+function layerAt(world, x, y) {
+  const ripple = Math.floor(noise(world.seed, Math.floor(x / 4), 28) * 3) - 1;
+  let layer = 0;
+  while (layer < 3 && y >= bands[layer + 1][0] + ripple) layer++;
+  return layer;
+}
+
+function drawTile(ctx, world, id) {
+  const x = column(id);
+  const y = row(id);
+  if (y < SURFACE) return;
+  const left = x * TILE;
+  const top = y * TILE;
+  const open = world.tiles[id] === OPEN;
+  const layer = layerAt(world, x, y);
+  if (!open) {
+    drawSprite(ctx, bands[layer][1], left, top, x % 2 === y % 2);
+    if (y === SURFACE || layer > layerAt(world, x, y - 1)) {
+      // 지층 경계: 딱 떨어진 계단 대신 점선과 흘러내린 점으로 이어 준다
+      ctx.fillStyle = palette[2];
+      for (let i = 0; i < TILE; i++) {
+        if (noise(world.seed, x * TILE + i, y * 7 + 3) > 0.35) ctx.fillRect(left + i, top, 1, 1);
+      }
+      ctx.fillStyle = palette[layer === 0 ? 3 : layerAt(world, x, y - 1) === 1 ? 6 : 8];
+      for (let i = 0; i < TILE; i++) {
+        if (noise(world.seed, x * TILE + i, y * 5 + 11) > 0.78) ctx.fillRect(left + i, top + 2, 1, 1);
+      }
+    }
+    const detail = noise(world.seed, x, y);
+    if (detail < 0.02) drawSprite(ctx, ['root', 'pebble', 'fossil'][Math.min(layer, 2)], left, top);
+    else if (detail > 0.985) drawSprite(ctx, 'pebble', left, top, true);
+    return;
+  }
+  drawSprite(ctx, 'tunnel', left, top, x % 2 === y % 2);
+  const room = roomAt(world, id);
+  // 벽은 1px 그늘, 바닥은 1px 빛으로 굴착된 공간처럼 보이게
+  const openAt = (id) => id >= 0 && id < SIZE && world.tiles[id] === OPEN;
+  ctx.fillStyle = palette[1];
+  if (!openAt(id - COLS)) ctx.fillRect(left, top, TILE, 1);
+  if (!openAt(id - 1)) ctx.fillRect(left, top + 1, 1, TILE - 1);
+  if (!openAt(id + 1)) ctx.fillRect(left + TILE - 1, top + 1, 1, TILE - 1);
+  ctx.fillStyle = palette[4];
+  if (!openAt(id + COLS)) ctx.fillRect(left, top + TILE - 1, TILE, 1);
+  if (room && y === room.y + 1) drawSprite(ctx, 'edge', left, top + 7);
+}
+
+// 월드 밖 여백을 같은 재질로 이어 그려 화면에 검은 띠가 남지 않게 한다
+function tilePattern(ctx, name) {
+  const tile = sprite(name);
+  const swatch = document.createElement('canvas');
+  swatch.width = tile.width;
+  swatch.height = tile.height;
+  const g = swatch.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.drawImage(tile, 0, 0);
+  return ctx.createPattern(swatch, 'repeat');
+}
+
+export function createRenderer(canvas) {
+  const terrain = document.createElement('canvas');
+  terrain.width = WIDTH;
+  terrain.height = HEIGHT;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const ground = terrain.getContext('2d', { alpha: false });
+  ground.imageSmoothingEnabled = false;
+  return {
+    canvas, ctx, terrain, ground,
+    skyFill: tilePattern(ctx, 'sky'),
+    rockFill: tilePattern(ctx, 'stone'),
+  };
+}
+
+function fillSurroundings(renderer, camera, scale) {
+  const { ctx, canvas } = renderer;
+  const vx = camera.x;
+  const vy = camera.y;
+  const vw = canvas.width / scale;
+  const vh = canvas.height / scale;
+  const surface = SURFACE * TILE;
+  const sky = renderer.skyFill;
+  const rock = renderer.rockFill;
+  if (vy < 0) {
+    ctx.fillStyle = sky;
+    ctx.fillRect(vx - 8, vy - 8, vw + 16, -vy + 8);
+  }
+  if (vy + vh > HEIGHT) {
+    ctx.fillStyle = rock;
+    ctx.fillRect(vx - 8, HEIGHT, vw + 16, vy + vh - HEIGHT + 8);
+  }
+  if (vx < 0 || vx + vw > WIDTH) {
+    for (const [x0, w0] of [[vx - 8, -vx + 8], [WIDTH, vx + vw - WIDTH + 8]]) {
+      if (w0 <= 0) continue;
+      const top = Math.max(vy - 8, 0);
+      ctx.fillStyle = sky;
+      ctx.fillRect(x0, vy - 8, w0, surface - vy + 8);
+      ctx.fillStyle = rock;
+      ctx.fillRect(x0, top + surface, w0, vy + vh - surface - top + 8);
+    }
+  }
+}
+
+export function paintTerrain(renderer, world) {
+  drawLandscape(renderer.ground, world);
+  for (let id = SURFACE * COLS; id < COLS * ROWS; id++) drawTile(renderer.ground, world, id);
+}
+
+export function patchTerrain(renderer, world, changes) {
+  for (const id of new Set(changes)) drawTile(renderer.ground, world, id);
+}
+
+export function resizeView(renderer, camera, width, height) {
+  camera.sizes = width >= 300 && height >= 214 ? [2, 3, 4] : [1, 2, 3];
+  if (!camera.sizes.includes(camera.scale)) camera.scale = camera.sizes[1];
+  const step = camera.scale;
+  renderer.canvas.width = Math.max(step, Math.floor(width / step) * step);
+  renderer.canvas.height = Math.max(step, Math.floor(height / step) * step);
+  renderer.ctx.imageSmoothingEnabled = false;
+  constrain(renderer, camera);
+}
+
+export function constrain(renderer, camera) {
+  const scale = camera.scale;
+  const width = renderer.canvas.width / scale;
+  const height = renderer.canvas.height / scale;
+  camera.x = width >= WIDTH ? (WIDTH - width) / 2 : clamp(camera.x, 0, WIDTH - width);
+  camera.y = height >= HEIGHT ? (HEIGHT - height) / 2 : clamp(camera.y, 0, HEIGHT - height);
+}
+
+export function toWorld(renderer, camera, point) {
+  const rect = renderer.canvas.getBoundingClientRect();
+  const scale = camera.scale;
+  return {
+    x: (point.x - rect.left) / scale + Math.round(camera.x),
+    y: (point.y - rect.top) / scale + Math.round(camera.y),
+  };
+}
+
+function drawRooms(ctx, state) {
+  const { world, time, young } = state;
+  for (const room of world.rooms) {
+    const [x, y] = center(roomSpot(room));
+    drawSprite(ctx, ROOM_TYPES[room.type].art, x - 3, y - 3);
+    for (let i = 0; i < room.stock; i++) {
+      const side = i < 4 ? -1 : 1;
+      drawSprite(ctx, 'seed', x + side * (7 + (i % 2) * 2) - 2, y + 8 - Math.floor(i % 4 / 2) * 2, side > 0);
+    }
+    if (room.type === 'queen') {
+      const phase = time % 25;
+      const offset = phase > 20 ? Math.max(0, 4 - Math.abs(phase - 22.5) * 2) : 0;
+      drawSprite(ctx, 'queen', x - 6 + offset, y + 1, phase > 22.5);
+    }
+  }
+  const cradle = world.rooms.find((room) => room.type === 'brood') ?? world.rooms[0];
+  const [x, y] = center(roomSpot(cradle));
+  for (const [i, item] of young.slice(0, 5).entries()) {
+    const worm = item.age >= HATCH_TIME;
+    const wiggle = worm ? Math.floor(time * 4 + i) % 2 : 0;
+    drawSprite(ctx, worm ? 'larva' : 'egg', x - 11 + i * 4, y + 8 - (i % 2) * 4 + wiggle);
+  }
+}
+
+function drawAnts(ctx, state) {
+  const overlap = new Map();
+  for (const ant of state.ants) {
+    const [fromX, fromY] = center(ant.tile);
+    const [nextX, nextY] = center(ant.next ?? ant.tile);
+    const slot = overlap.get(ant.tile) ?? 0;
+    overlap.set(ant.tile, slot + 1);
+    const x = fromX + Math.round((nextX - fromX) * ant.progress) + [0, 1, -1][slot];
+    const y = fromY + Math.round((nextY - fromY) * ant.progress) + [0, -1, 1][slot];
+    const pose = ((Math.floor(ant.walk / STRIDE) % 4) + 4) % 4;
+    drawSprite(ctx, ant.role + pose, x - 4, y - (ant.role === 'worker' ? 3 : 4), ant.facing < 0);
+    if (ant.cargo) drawSprite(ctx, ant.cargo.kind, x + ant.facing * 4 - 2, y - 6 + pose % 2);
+  }
+}
+
+function drawActivity(ctx, state, visualTime) {
+  const { world, time } = state;
+  for (const food of world.foods) {
+    const [x, y] = center(food.tile);
+    drawSprite(ctx, food.kind, x - 2, y - 2);
+    if (food.priority > time) drawSprite(ctx, 'flag', x - 2, y - 9 - Math.floor(time * 4) % 2);
+  }
+  if (world.raid) {
+    const [x, y] = center(world.raid.tile);
+    drawSprite(ctx, 'bug', x - 4, y - 9 + Math.floor(time * 5) % 2);
+  }
+  for (const job of world.jobs) {
+    const [x, y] = center(job.tile);
+    drawSprite(ctx, 'dig', x - 4, y - 4);
+    if (job.workers) drawSprite(ctx, 'dust', x - 3 + Math.floor(time * 29) % 6, y - Math.floor(time * 13) % 5);
+  }
+  const rejection = world.rejected;
+  if (rejection?.until > visualTime && Math.floor(visualTime * 12) % 2) {
+    const [x, y] = center(rejection.tile);
+    drawSprite(ctx, 'reject', x - 4, y - 4);
+  }
+  for (const item of world.particles) {
+    const [x, y] = center(item.tile);
+    const age = time - item.time;
+    for (const dx of [-12, -4, 8, 13]) drawSprite(ctx, item.kind, x + dx * age, y - 14 * age + 9 * age ** 2);
+  }
+}
+
+function drawWeather(ctx, state) {
+  const { time, world } = state;
+  const day = time % DAY;
+  const weather = weatherAt(world.seed, time);
+  const darkness = clamp(Math.min((day - 86) / 18, (DAY - day) / 12), 0, 1);
+  const shade = Math.max(darkness * 0.45, weather === 'clear' ? 0 : 0.12);
+  if (shade) {
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = shade;
+    ctx.fillStyle = palette[0];
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (darkness > 0.45) drawSprite(ctx, 'lamp', ENTRY * TILE + 1, SURFACE * TILE);
+  if (weather !== 'rain') return;
+  for (let i = 0; i < 36; i++) {
+    const x = Math.floor(noise(world.seed, i, 102) * WIDTH);
+    const y = Math.floor(noise(world.seed, i, 103) * 51 + time * (24 + i % 8)) % 51;
+    drawSprite(ctx, 'rain', x, y);
+  }
+}
+
+export function render(renderer, state, camera, visualTime) {
+  const { canvas, ctx, terrain } = renderer;
+  ctx.fillStyle = palette[1];
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const scale = camera.scale;
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, -Math.round(camera.x) * scale, -Math.round(camera.y) * scale);
+  fillSurroundings(renderer, camera, scale);
+  ctx.drawImage(terrain, 0, 0);
+  drawRooms(ctx, state);
+  drawActivity(ctx, state, visualTime);
+  drawAnts(ctx, state);
+  drawWeather(ctx, state);
+  ctx.restore();
+}
