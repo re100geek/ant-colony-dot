@@ -135,19 +135,23 @@ button.icon-only .button-label { position:absolute; width:1px; height:1px; overf
   border:1px solid var(--edge); pointer-events:none; font-size:14px; }
 @keyframes pxShake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-2px); } 75% { transform:translateX(2px); } }
 #toast.shake { animation:pxShake .16s steps(2) 2; border-color:var(--red); }
-.emergency, .outpost { top:var(--ov3); left:6px; right:6px; background:var(--soil);
-  border:1px solid var(--red); padding:4px; display:grid; grid-template-columns:1fr 1fr; gap:3px; align-items:center; }
-.emergency b, .outpost b { grid-column:1 / -1; color:var(--accent); font-size:13px; }
+.emergency, .outpost { left:6px; right:6px; bottom:6px; background:var(--soil); z-index:4;
+  border:1px solid var(--red); padding:4px; display:grid; grid-template-columns:auto 1fr 1fr; gap:4px; align-items:center; }
+.emergency b, .outpost b { color:var(--accent); font-size:13px; white-space:nowrap; }
+.outpost { grid-template-columns:auto 1fr 1fr; }
+/* 패널이 올라오면 경보 바는 패널 위로 비켜난다 */
+.field:has(.sheet:not([hidden])) .emergency,
+.field:has(.sheet:not([hidden])) .outpost { bottom:calc(56% + 12px); }
 .emergency button, .outpost button { padding-inline:2px; font-size:13px; gap:2px; min-height:36px; height:36px; }
 .emergency button canvas, .outpost button canvas { width:14px; height:14px; }
 .outpost { border-color:var(--blue); }
-.event-feed { top:calc(var(--ov3) + 66px); left:50%; transform:translateX(-50%); width:max-content;
+.event-feed { top:calc(var(--ov2) + 40px); left:50%; transform:translateX(-50%); width:max-content;
   max-width:calc(100% - 24px); display:flex; align-items:center; gap:4px; padding:4px 6px; pointer-events:none; }
 .event-feed span { min-width:0; font-size:13px; }
 .event-feed canvas { flex:none; }
 .event-feed button { pointer-events:auto; flex:none; }
 .event-feed[data-event="raid"], .event-feed[data-event="mold"] { border:1px solid var(--red); }
-.field:has(.emergency:not([hidden])) .event-feed { top:calc(var(--ov3) + 70px); }
+.field:has(.emergency:not([hidden])) .event-feed { top:calc(var(--ov2) + 40px); }
 #flash { inset:0; border:1px solid var(--paper); pointer-events:none; z-index:5; }
 
 /* ============================================================
@@ -281,7 +285,9 @@ button[data-switch][aria-pressed="true"]::after { left:22px; background:var(--ac
   .dock button { height:34px; min-height:34px; }
   .sheet { position:absolute; inset:calc(var(--stage-top) + 8px) 8px calc(var(--console-h) + 8px) auto;
     width:min(430px,48%); max-height:none; left:auto; }
-  .emergency, .outpost { top:calc(var(--ov1) + 46px); left:6px; right:auto; width:min(46%,300px); }
+  .emergency, .outpost { top:calc(var(--ov1) + 46px); bottom:auto; left:6px; right:auto; width:min(46%,300px);
+    grid-template-columns:auto 1fr 1fr; }
+  .field:has(.sheet:not([hidden])) .emergency, .field:has(.sheet:not([hidden])) .outpost { bottom:auto; }
   /* 가로 화면에서는 알림을 아래 자막 자리에 내려 월드를 가리지 않는다 */
   #toast { top:auto; bottom:calc(var(--console-h) + 52px); max-width:calc(100% - 96px); }
   .event-feed { top:auto; bottom:calc(var(--console-h) + 8px); max-width:calc(100% - 220px); }
@@ -289,6 +295,13 @@ button[data-switch][aria-pressed="true"]::after { left:22px; background:var(--ac
   .sidebar { top:var(--ov1); }
   .home { top:var(--ov1); }
   .quest { top:var(--ov1); }
+}
+
+/* 휴대폰 가로(높이 480px 이하): 알림은 하늘 쪽으로 올려 군락을 가리지 않는다 */
+@media (orientation:landscape) and (min-width:620px) and (max-height:480px) {
+  #toast { top:calc(var(--stage-top) + 2px); bottom:auto; max-width:calc(100% - 120px); }
+  .field:has(.emergency:not([hidden])) #toast { top:calc(var(--stage-top) + 2px); }
+  .field-label { font-size:11px; }
 }
 
 /* 좁은 가로(휴대폰 가로) */
