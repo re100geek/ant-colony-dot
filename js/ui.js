@@ -64,8 +64,9 @@ export function createUI(getState, actions) {
     if (['built','bulkFinished','siloBuilt'].includes(key))actions.emit('build');
     if (['upgraded','promoted','bulkPromoted'].includes(key))actions.emit('upgrade');
     if (['dealDone','absorbedNow','surplusSold'].includes(key))actions.emit('coin');
-    callback?.();
-    actions.persist();
+    // 버튼 핸들러의 예외가 버튼을 죽은 채로 두지 않게 감싼다
+    try { callback?.(); } catch (error) { actions.report?.('action', error); }
+    try { actions.persist(); } catch (error) { actions.report?.('save', error); }
   }
   function armHistory() {
     if(!leavingHistory&&!history.state?.colonyPanel)history.pushState({colonyPanel:true},'');

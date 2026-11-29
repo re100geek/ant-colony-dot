@@ -39,13 +39,35 @@ let stroke = null;
 let pinch = null;
 let rightDrag = null;
 let hover = null;
-const errors=[];
 
-const persist = () => saveGame(state);
+let saveTimer = 0;
+function flushSave(existingOnly = false) {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
+  return saveGame(state, existingOnly);
+}
+function cancelSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
+}
+// 탭 한 번이 저장(JSON 문자열화 + localStorage)을 기다리지 않도록 다음 틱으로 미룬다
+function persistSoon() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = 0; saveGame(state); }, 0);
+}
+const errors = [];
+let lastReport = 0;
+function report(kind, error) {
+  const text = String(error?.stack ?? error).split('\n').slice(0, 2).join(' · ');
+  if (errors.length < 8) errors.push(kind + ': ' + text);
+  console.error('[' + kind + ']', error);
+  if (performance.now() - lastReport > 8000) {
+    lastReport = performance.now();
+    try { ui.notify('runtimeError'); } catch { /* 알림 실패는 무시 */ }
+  }
+}
 function cue(name) {audio.emit(name);vibrate(state,name);}
 function focusTile(tile) {focus({x:column(tile)-1,y:row(tile)-0.5});}
-const ui = createUI(() => state, { persist, home, reset, sound, emit:cue,focusTile,paperAuto:configurePaper,
-  inSector:()=>camera.sector,sector:toggleSector,focus,distance });
+const ui = createUI(() => state, { persist:persistSoon, home, reset, sound, emit:cue, focusTile, paperAuto:configurePaper,
+  report, inSector:()=>camera.sector, sector:toggleSector, focus, distance });
 
 function toggleSector() {
   camera.sector=!camera.sector;
@@ -101,6 +123,7 @@ function home() {
 }
 
 function reset() {
+  cancelSave();
   if (!clearSave()) {
     ui.notify('saveUnavailable');
     return;
@@ -115,7 +138,7 @@ function reset() {
   paintTerrain(renderer, state.world);
   ui.translate();
   ui.notify('fresh');
-  persist();
+  persistSoon();
 }
 
 async function sound() {
@@ -125,7 +148,7 @@ async function sound() {
     settings.sound = false;
     ui.notify('soundUnavailable');
   }
-  persist();
+  persistSoon();
 }
 
 function currentTile(point) {
@@ -196,7 +219,7 @@ function tap(point) {
     return;
   }
   if(['pave','trail'].includes(ui.selection()?.kind)) {excavate(cell);return;}
-  if(!camera.sector&&!ui.isBuilding()&&deepAction(state,tile,ui.notify,cue)){persist();return;}
+  if(!camera.sector&&!ui.isBuilding()&&deepAction(state,tile,ui.notify,cue)){persistSoon();return;}
   const result = ui.onTile(tile,cell.x,cell.y);
   if (typeof result === 'string') showReject(tile, result);
   if (result === true) state.world.rejected = null;
@@ -283,8 +306,8 @@ function pointerEnd(event) {
   if (!pointers.size && stroke && !stroke.moved && event.type === 'pointerup') tap(pointOf(event));
   if (pointers.size < 2) pinch = null;
   if (!pointers.size && stroke) {
-    if(stroke.tiles.length) {remember(state,stroke.kind,{tiles:stroke.tiles});confirmStroke(state,stroke.tiles);persist();}
-    if(stroke.trailTiles.length)persist();
+    if(stroke.tiles.length) {remember(state,stroke.kind,{tiles:stroke.tiles});confirmStroke(state,stroke.tiles);persistSoon();}
+    if(stroke.trailTiles.length)persistSoon();
     stroke=null;
   }
 }
@@ -346,10 +369,11 @@ function tickFrame(now) {
   // 첫 프레임의 rAF 타임스탬프가 performance.now()보다 살짝 앞설 수 있어 음수를 막는다
   const dt = Math.max(0, Math.min(0.05, (now - lastFrame) / 1000));
   lastFrame = now;
-  advanceFeedback(state,dt);
+  // 단계별로 따로 감싼다: 한 시스템의 예외가 화면·HUD까지 멈추지 않게
+  guard('feedback', () => advanceFeedback(state, dt));
   if (!state.settings.paused && !document.hidden) {
     const speed = state.settings.speed;
-    for (let tick = 0; tick < speed; tick++) simulate(dt);
+    for (let tick = 0; tick < speed; tick++) guard('simulate', () => simulate(dt));
   }
   savesIn -= dt;
   if (savesIn <= 0 && !document.hidden) {
@@ -357,44 +381,54 @@ function tickFrame(now) {
     saveGame(state, true);
   }
   const observing = now - lastInput > 22000 && !pointers.size && !rightDrag;
-  if (observing && !camera.sector && !state.settings.paused && !ui.isBuilding()) observe(dt);
+  if (observing && !camera.sector && !state.settings.paused && !ui.isBuilding()) guard('camera', () => observe(dt));
   if (now >= lastUi) {
-    ui.update(now, observing);
-    audio.setRain(!document.hidden && !state.settings.paused && showers(state.time));
+    guard('hud', () => {
+      ui.update(now, observing);
+      audio.setRain(!document.hidden && !state.settings.paused && showers(state.time));
+    });
     lastUi = now + 90;
   }
   const selection=ui.selection();
   const preview={ mode:selection,cell:hover??(selection?{x:15,y:13}:null),stroke:stroke?.trailTiles.length?stroke.trailTiles:stroke?.tiles,
     stamp:selection?.kind==='stamp'?selection.stamp:null };
-  render(renderer, state, camera, now / 1000, preview);
-  ui.animate(now);
+  guard('render', () => render(renderer, state, camera, now / 1000, preview));
+  guard('animate', () => ui.animate(now));
+}
+
+function guard(kind, run) {
+  try { run(); } catch (error) { report(kind, error); }
 }
 
 function frame(now) {
   try {
     tickFrame(now);
   } catch (error) {
-    // 렌더·시뮬 예외가 루프를 끊으면 캔버스가 검게 남으므로, 기록하고 계속 돌린다
-    if (errors.length < 5) { errors.push(String(error?.stack ?? error)); console.error(error); }
-    if (!Number.isFinite(camera.x) || !Number.isFinite(camera.y) || !Number.isFinite(camera.scale)) home();
+    report('frame', error);
+    if (!Number.isFinite(camera.x) || !Number.isFinite(camera.y) || !Number.isFinite(camera.scale)) {
+      try { home(); } catch { /* 카메라 복구 실패도 루프를 멈추지 않는다 */ }
+    }
+  } finally {
     lastFrame = now;
+    // 어떤 예외가 나도 다음 프레임을 반드시 예약한다 — 루프가 끊기면 게임이 멈춘다
+    requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
 }
+
 
 function paperServices() {
   return {emit:cue,notify:ui.notify,openPanel:ui.autoPanel};
 }
 function configurePaper(mode) {
   setPaperAuto(state,mode,paperServices());
-  persist();
+  persistSoon();
 }
 
 function onVisibility() {
   if (document.hidden) {
     hiddenAt = Date.now();
     audio.setRain(false);
-    saveGame(state, true);
+    flushSave(true);
     return;
   }
   if (hiddenAt !== null) {
@@ -403,7 +437,7 @@ function onVisibility() {
     hiddenAt = null;
     if (reward) ui.notify('offline', reward, 5000);
     resumePaper(state,away,paperServices());
-    persist();
+    persistSoon();
   }
 }
 
@@ -425,12 +459,12 @@ drawStill();
 bindInput();
 document.addEventListener('visibilitychange', onVisibility);
 addEventListener('pagehide', () => {
-  if (hiddenAt === null) saveGame(state, true);
+  if (hiddenAt === null) flushSave(true);
 });
 if (loaded.message) ui.notify(loaded.message, {}, 5000);
 if (loaded.reward) ui.notify('offline', loaded.reward, 5000);
 if(loaded.away)resumePaper(state,loaded.away,paperServices());
-persist();
+persistSoon();
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.antColony = {
     snapshot:()=>structuredClone(state),camera:()=>({...camera}),errors:()=>[...errors],

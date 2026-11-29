@@ -156,6 +156,7 @@ Object.assign(strings,{
   raidNoGuards:['병정이 없습니다 · 지원병을 부를 수 있습니다','No soldiers · support guards are available'],
   raidRallied:['병정이 침입자 가까이 집결합니다','Soldiers are rallying at the intruder'],
   raidWon:['침입자를 물리쳤습니다 · 꿀방울 +5','Intruder defeated · Drops +5'],
+  runtimeError:['일시적인 오류가 기록됐습니다 · 게임은 계속 진행됩니다','A temporary error was logged · the game keeps running'],
   aphid:['진딧물 도둑','Aphid thief'],centipedeRaid:['거대 지네','Giant centipede'],
   shortcuts:['바로가기','Quick panels'],
 });

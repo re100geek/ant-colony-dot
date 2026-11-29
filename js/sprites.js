@@ -113,10 +113,25 @@ function rasterize(rows, flip, dark = false) {
 }
 
 const cache = new Map();
+const warned = new Set();
+const blank = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1; canvas.height = 1;
+  return canvas;
+};
 
 export function sprite(name, flip = false, dark = false) {
   const key = (flip ? name + ':left' : name) + (dark ? ':ink' : '');
-  if (!cache.has(key)) cache.set(key, rasterize(art[name], flip, dark));
+  if (!cache.has(key)) {
+    const rows = art[name];
+    // 없는 스프라이트 이름 하나가 렌더 예외로 번져 화면 전체를 멈추지 않도록 투명 1px을 돌려준다
+    if (!Array.isArray(rows)) {
+      if (!warned.has(name)) { warned.add(name); console.warn('sprite?', name); }
+      cache.set(key, blank());
+    } else {
+      cache.set(key, rasterize(rows, flip, dark));
+    }
+  }
   return cache.get(key);
 }
 

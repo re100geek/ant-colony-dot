@@ -121,13 +121,16 @@ function processRooms(state, dt, production, consumption, idle) {
     for (const [key, n] of Object.entries(recipe.output)) production[key] += n * rate * factor * eco;
     if (!factor) idle.push(room.type);
     room.work = (room.work ?? 0) + dt * factor * eco;
-    while (room.work >= recipe.seconds && productionPay(state,recipe.input) && pay(state, recipe.input)) {
+    // 작업량이 무한대/NaN으로 오염되면 while이 영원히 돌아 화면이 멈춘다 — 한 번에 처리할 양을 제한한다
+    let batches=0;
+    while (room.work >= recipe.seconds && batches++ < 32 && productionPay(state,recipe.input) && pay(state, recipe.input)) {
       room.work -= recipe.seconds;
       for (const [key,n] of Object.entries(recipe.output)) {
         const made=addGood(state,key,n);
         if(made>0)float(state,roomSpot(room),'+'+made,'income');
       }
     }
+    if(!Number.isFinite(room.work)||room.work>recipe.seconds*32)room.work=0;
   }
 }
 
@@ -167,10 +170,12 @@ export function income(state, counts = tierCounts(state)) {
 
 export function produce(state, dt, notify) {
   state.generation += dt;
-  while (state.generation >= 60) {
+  let generations=0;
+  while (state.generation >= 60 && generations++ < 60) {
     state.generation -= 60;
     addSeeds(state, 1);
   }
+  if(state.generation>=60||!Number.isFinite(state.generation))state.generation=0;
   state.economyClock += dt;
   if (state.economyClock >= 0.5) {
     const step = state.economyClock;

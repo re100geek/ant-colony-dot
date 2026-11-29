@@ -229,7 +229,7 @@ function defend(state, ant, context) {
     onRoute(state,ant,event.tile,'GUARD',context);return true;
   }
   const raid=state.world.raid;
-  if(!raid||raid.hp<=0||(raid.assigned.length&&!raid.assigned.includes(ant.id)))return false;
+  if(!raid||!Number.isFinite(raid.tile)||raid.hp<=0||(raid.assigned.length&&!raid.assigned.includes(ant.id)))return false;
   if(separation(ant.tile,raid.tile)<=1) {
     ant.state='ATTACK';
     const dx=column(raid.tile)-column(ant.tile);

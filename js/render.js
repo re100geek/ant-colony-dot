@@ -353,6 +353,7 @@ function drawAnts(ctx, state) {
   const overlap = new Map();
   const support=state.world.raid?.support??[];
   for (const ant of [...state.ants,...support]) {
+    if(!Number.isFinite(ant.tile))continue;
     const [fromX, fromY] = center(ant.tile);
     const [nextX, nextY] = center(ant.next ?? ant.tile);
     const slot = overlap.get(ant.tile) ?? 0;
@@ -380,7 +381,7 @@ function drawActivity(ctx, state, visualTime) {
     drawSprite(ctx, food.kind, x - 2, y - 2);
     if (food.priority > time) drawSprite(ctx, 'flag', x - 2, y - 9 - Math.floor(time * 4) % 2);
   }
-  if(world.raid) {
+  if(world.raid&&Number.isFinite(world.raid.tile)) {
     const raid=world.raid;
     const [x,y]=center(raid.tile);
     const kind=raid.kind==='centipede'?'Centipede':'Aphid';
@@ -533,7 +534,7 @@ function blueprintGuides(ctx,state,visualTime) {
 
 function raidHUD(ctx,state,camera) {
   const raid=state.world.raid;
-  if(!raid)return;
+  if(!raid||!Number.isFinite(raid.tile))return;
   const [wx,wy]=center(raid.tile);
   const s=Math.max(2,camera.scale);
   const w=7*s,h=2*s+1;
