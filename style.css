@@ -351,3 +351,54 @@ button[data-switch][aria-pressed="true"]::after { left:20px; background:var(--ac
 #net { display:grid; grid-template-columns:auto auto; grid-template-rows:12px 18px; column-gap:3px;
   background:transparent; border:0; box-shadow:none; padding:0 3px 0 0; min-height:26px; }
 #net[data-sign="negative"] .hud-suffix { color:var(--negative); }
+
+/* 한국어 줄바꿈·통계 가독성 */
+.sheet,.sheet * { word-break:keep-all; overflow-wrap:break-word; }
+.sheet .stat-row { grid-template-columns:22px minmax(54px,1.1fr) 34px minmax(56px,1.2fr) 96px; gap:4px; }
+.sheet .stat-row canvas { width:18px; height:18px; }
+.stat-row progress { height:9px; }
+.stat-row .bars { gap:3px; }
+.sheet .paper-modes small { word-break:keep-all; }
+/* 개미 일보는 종이 톤 */
+.sheet.px[data-kind="paper"] { background:var(--paper); color:var(--ink); box-shadow:0 0 0 1px var(--ink), inset 0 0 0 2px var(--muted), inset 2px 2px 0 2px #fff6d8, inset -2px -2px 0 2px var(--muted); }
+.sheet[data-kind="paper"] .sheet-heading { background:var(--muted); border-bottom-color:var(--ink); }
+.sheet[data-kind="paper"] .sheet-heading h2 { color:var(--ink); }
+.sheet[data-kind="paper"] .block { color:var(--ink); border-color:var(--muted); background:#fdf0cf; }
+.sheet[data-kind="paper"] button { color:var(--paper); }
+.sheet[data-kind="paper"] .paper-mode small { color:#47312a; }
+
+/* 가로: HUD 2줄이 잘리지 않게 */
+@media (orientation:landscape) and (max-height:480px) {
+  .colony-hud { height:56px; grid-template-rows:29px 27px; width:min(56%,460px); }
+  .hud-resource,.hud-chip { grid-template-rows:11px 17px; }
+  .hud-label { font-size:10px; }
+  .hud-value,.hud-resource b,#net .hud-value { font:16px/16px GalmuriMono11,monospace; }
+  .hud-suffix { font-size:9px; }
+  #hud-nav button { height:22px; min-height:22px; width:30px; min-width:30px; }
+  .home { top:60px; left:4px; }
+  .quest { top:60px; left:52px; }
+  .field-label { top:2px; right:4px; font-size:11px; }
+  .sheet { max-height:64%; }
+}
+
+/* ==== 비평 반영: 겹침·대비·터치 타깃 ==== */
+/* 시트가 열린 동안 사이드바는 조작을 가리지 않게 숨긴다 */
+.field:has(.sheet:not([hidden])) .sidebar { opacity:0; pointer-events:none; }
+/* HUD 라벨 대비/크기 */
+.hud-label, .hud-resource .hud-label { font-size:12px; color:#3a2a22; }
+.hud-suffix, #net .hud-suffix { font-size:11px; }
+/* 터치 타깃 확대 */
+#hud-nav button { width:38px; min-width:38px; height:30px; min-height:30px; }
+#hud-nav { gap:3px; }
+.controls .speeds button { min-width:44px; height:34px; }
+#pause, #sound, #undo { min-width:48px; height:34px; }
+.dock button { height:48px; }
+/* 가로: 사이드바는 HUD 아래에서 시작 */
+@media (orientation:landscape) and (max-height:480px) {
+  .sidebar { top:64px; transform:none; }
+  .controls .speeds button { height:30px; min-width:40px; }
+  #pause, #sound, #undo { height:30px; min-width:40px; }
+  .dock button { height:38px; }
+}
+/* 통계 패널은 적자 자원을 먼저 */
+.stat-row[data-short="true"] { background:rgba(210,122,100,.10); }
