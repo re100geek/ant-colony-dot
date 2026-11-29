@@ -128,6 +128,8 @@ export function createUI(getState, actions) {
     }
     if (automatic && getState().world.emergency) {deferred=key;return;}
     if (['expedition','diplomacy'].includes(key)&&getState().era<2) return notify('locked');
+    if (key==='silo'&&!item) return;
+    if (key==='shortage'&&!item) item='drops';
     if (!plans[key]&&!['room','build','menu','manage','toolsMenu','timeline','album','stamps','silo'].includes(key)) return;
     if(root||automatic){panelStack.length=0;quick=null;}
     else if(panel&&panel!==key)panelStack.push({panel,item:target,quick});
@@ -336,7 +338,7 @@ export function createUI(getState, actions) {
       node.dataset.new=String(key==='paper'&&s.paper.open);
       const extra=key==='paper'&&s.paper.open?' !':key==='expedition'&&s.expedition?.status==='travel'?
         ' '+Math.ceil(s.expedition.end-s.time):'';
-      decorateButton(node,{stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector'}[key],t(key)+extra,true,true);
+      decorateButton(node,{stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector'}[key],t(key)+extra,true,false);
       node.title=t(key)+extra;
     }
   }
@@ -352,7 +354,7 @@ export function createUI(getState, actions) {
   }
   function hudChip(parent,art,label,value,suffix,sign) {
     if(parent.dataset.art!==art) {
-      parent.replaceChildren(el('span',undefined,'hud-label'),el('b',undefined,'hud-value'),el('small',undefined,'hud-suffix'));
+      parent.replaceChildren(icon(art,16,16,2),el('span',undefined,'hud-label'),el('b',undefined,'hud-value'),el('small',undefined,'hud-suffix'));
       parent.dataset.art=art;
     }
     txt(parent.querySelector('.hud-label'),label);
@@ -366,7 +368,7 @@ export function createUI(getState, actions) {
       if(!chip||chip.dataset.art!==art) {
         chip=el('span',undefined,'hud-resource');
         chip.dataset.art=art;
-        chip.append(el('span',undefined,'hud-label'),el('b',undefined,'hud-value'));
+        chip.append(icon(art,16,16,2),el('span',undefined,'hud-label'),el('b',undefined,'hud-value'));
         if(sub!==undefined)chip.append(el('small',undefined,'tier-counts'));
         parent.children[i]?.remove();
         parent.insertBefore(chip,parent.children[i]??null);

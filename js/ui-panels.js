@@ -12,24 +12,31 @@ export function el(tag, value, css) {
   if (css) node.className=css;
   return node;
 }
-export function icon(key,w=20,h=16,scale=2,dark=false) {
+export function icon(key,w=20,h=16,scale=2,dark=false,outline=false) {
   const c=el('canvas'); c.width=w;c.height=h;c.setAttribute('aria-hidden','true');
   const ctx=c.getContext('2d');
   ctx.imageSmoothingEnabled=false;
   const img=sprite(key,false,dark);
-  drawSprite(ctx,key,(w-img.width*scale)/2,(h-img.height*scale)/2,false,scale,dark);
+  const x=Math.round((w-img.width*scale)/2),y=Math.round((h-img.height*scale)/2);
+  if(outline) {
+    // 1px 먹선을 두르면 작은 도트도 버튼 배경에서 실루엣이 또렷해진다
+    for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]])
+      drawSprite(ctx,key,x+dx,y+dy,false,scale,true);
+  }
+  drawSprite(ctx,key,x,y,false,scale,dark);
   return c;
 }
 const buttonIcons={stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector',post:'uiTrade',
   stamps:'uiBuild',relics:'uiAward',album:'uiPaper',research:'uiResearch',timeline:'uiTimeline',achievements:'uiAward',
   trail:'uiTrail','reel-play':'uiPlay',close:'uiClose'};
 export function decorateButton(node,art,text,compact=false,dark=false) {
+  const size=compact?26:20;
   if(!node.querySelector('.button-label')) {
     const label=el('span',undefined,'button-label');
-    node.replaceChildren(icon(art,compact?28:20,compact?28:20,2,dark),label);
+    node.replaceChildren(icon(art,size,size,compact?3:2,dark,compact),label);
     node.dataset.art=art;
   } else if(node.dataset.art!==art) {
-    node.firstElementChild.replaceWith(icon(art,20,20,2,dark));
+    node.firstElementChild.replaceWith(icon(art,size,size,compact?3:2,dark,compact));
     node.dataset.art=art;
   }
   const label=node.querySelector('.button-label');
@@ -67,7 +74,7 @@ function statRow(api,key) {
   const bars=bundle('bars');
   bars.append(fillProgress(p,Math.max(p,c,1)),fillProgress(c,Math.max(p,c,1),'use'));
   if(c>p+0.001)name.append(el('small',' !','warn'));
-  row.append(icon(key),name,el('span',s.stock[key]),bars,el('small','+'+fmt(p)+' / −'+fmt(c),c>p+0.001?'warn':''));
+  row.append(icon(key,18,18,3,false,true),name,el('span',s.stock[key]),bars,el('small','+'+fmt(p)+' / −'+fmt(c),c>p+0.001?'warn':''));
   const recipe=producers(s,key).find(([,r])=>inputs(r.recipe).length);
   if (recipe) {
     const [type,info]=recipe;

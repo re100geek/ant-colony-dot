@@ -19,15 +19,19 @@
       <button id="menu" data-text="menu" aria-expanded="false" aria-controls="sheet"></button>
     </header>
 
+    <div id="colony-hud" class="colony-hud">
+      <b id="era"></b>
+      <button id="net" class="hud-chip"></button>
+      <span id="materials" class="hud-group"></span>
+      <span id="inhabitants" class="hud-group"></span>
+      <div class="hud-tail">
+        <span id="scene-label" class="field-label"><span id="season"></span><span class="divider" aria-hidden="true"></span><span id="weather"></span><span id="clock"></span></span>
+        <nav id="hud-nav" aria-label="Panels"><button data-panel="stats"></button><button data-panel="paper"></button><button data-panel="expedition"></button><button data-panel="sector"></button></nav>
+      </div>
+    </div>
+
     <section class="field" aria-labelledby="scene-label">
       <canvas id="field" tabindex="0" aria-label="Colony cross-section"></canvas>
-      <div id="colony-hud" class="colony-hud px-cut">
-        <div><b id="era"></b><button id="net"></button><span id="materials"></span></div>
-        <div><span id="inhabitants"></span><nav id="hud-nav"><button data-panel="stats"></button><button data-panel="paper"></button><button data-panel="expedition"></button><button data-panel="sector"></button></nav></div>
-      </div>
-      <div class="field-label" id="scene-label">
-        <span id="season"></span><span class="divider" aria-hidden="true"></span><span id="weather"></span><span id="clock"></span>
-      </div>
       <button id="home" class="home" data-text="home"></button>
       <span id="winter-stock" hidden></span>
       <nav class="sidebar" aria-label="Quick panels">

@@ -1,5 +1,5 @@
 import { advanceFeedback, vibrate } from './feedback.js';
-import { rally } from './raid.js';
+import { rally, spawnRaid } from './raid.js';
 import { updateEcology, jawSpeed, uncover, deepAt, deepAction, paintTrail, showers } from './ecology.js';
 import {
   TILE, WIDTH, COLS2, ROWS2, GOODS, SURFACE, OPEN, DRAG_LIMIT, DIG_COST, SAVE_INTERVAL,
@@ -25,6 +25,7 @@ const stage = canvas.parentElement;
 const renderer = createRenderer(canvas);
 const audio = createAudio();
 const camera = { x: 0, y: 0, scale: 3, sizes: [2, 3, 4], sector:false };
+const insets = { top: 0, bottom: 0 };
 const loaded = loadGame();
 let state = loaded.state;
 let navigate = createNavigator();
@@ -38,6 +39,7 @@ let stroke = null;
 let pinch = null;
 let rightDrag = null;
 let hover = null;
+const errors=[];
 
 const persist = () => saveGame(state);
 function cue(name) {audio.emit(name);vibrate(state,name);}
@@ -55,18 +57,38 @@ function distance(room) {
   return Math.hypot(room.x*TILE-camera.x-canvas.width/camera.scale/2,room.y*TILE-camera.y-canvas.height/camera.scale/2);
 }
 
+function constrainView() {
+  constrain(renderer, camera, insets.top, insets.bottom);
+}
+
 function focus(room) {
   if (!room) return;
   camera.sector=false;
   resize();
   camera.x=(room.x+1.5)*TILE-canvas.width/camera.scale/2;
   camera.y=(room.y+1)*TILE-canvas.height/camera.scale/2;
-  constrain(renderer,camera);
+  constrainView();
 }
 
 function resize() {
-  camera.wide=matchMedia('(orientation:landscape) and (max-height:480px)').matches;
-  resizeView(renderer,camera,stage.clientWidth,stage.clientHeight);
+  const root=getComputedStyle(document.documentElement);
+  const px=(name)=>{const raw=parseFloat(root.getPropertyValue(name));return Number.isFinite(raw)?raw:0;};
+  insets.top=px('--stage-top');
+  insets.bottom=px('--console-h');
+  const changed=resizeView(renderer,camera,stage.clientWidth,stage.clientHeight);
+  constrainView();
+  if(changed) drawStill();
+}
+
+// 캔버스 크기가 바뀌면 지워지므로(검은 화면 방지) 즉시 한 장 그려 둔다
+function drawStill() {
+  try {
+    const selection=ui.selection();
+    render(renderer,state,camera,performance.now()/1000,
+      {mode:selection,cell:hover??null,stroke:null,stamp:null});
+  } catch (error) {
+    if (errors.length < 5) { errors.push(String(error?.stack ?? error)); console.error(error); }
+  }
 }
 
 function home() {
@@ -74,8 +96,8 @@ function home() {
   camera.scale = camera.sizes[wide ? 0 : 1];
   resize();
   camera.x = (camera.sector ? SECTOR_WIDTH : WIDTH) / 2 - canvas.width / (2 * camera.scale);
-  camera.y = SURFACE * 4 - canvas.height / camera.scale * 0.35;
-  constrain(renderer, camera);
+  camera.y = SURFACE * TILE - canvas.height / camera.scale * 0.32;
+  constrainView();
 }
 
 function reset() {
@@ -197,13 +219,13 @@ function zoomAt(next, screen, anchor) {
   const scale = camera.scale;
   camera.x = anchor.x - (screen.x - rect.left) / scale;
   camera.y = anchor.y - (screen.y - rect.top) / scale;
-  constrain(renderer, camera);
+  constrainView();
 }
 
 function pan(dx, dy) {
   camera.x += dx;
   camera.y += dy;
-  constrain(renderer, camera);
+  constrainView();
 }
 
 const pointOf = (event) => ({ x: event.clientX, y: event.clientY });
@@ -320,7 +342,7 @@ function observe(dt) {
   pan(clamp(dx * dt * 0.45, -0.4, 0.4), clamp(dy * dt * 0.22, -0.25, 0.25));
 }
 
-function frame(now) {
+function tickFrame(now) {
   // 첫 프레임의 rAF 타임스탬프가 performance.now()보다 살짝 앞설 수 있어 음수를 막는다
   const dt = Math.max(0, Math.min(0.05, (now - lastFrame) / 1000));
   lastFrame = now;
@@ -346,6 +368,17 @@ function frame(now) {
     stamp:selection?.kind==='stamp'?selection.stamp:null };
   render(renderer, state, camera, now / 1000, preview);
   ui.animate(now);
+}
+
+function frame(now) {
+  try {
+    tickFrame(now);
+  } catch (error) {
+    // 렌더·시뮬 예외가 루프를 끊으면 캔버스가 검게 남으므로, 기록하고 계속 돌린다
+    if (errors.length < 5) { errors.push(String(error?.stack ?? error)); console.error(error); }
+    if (!Number.isFinite(camera.x) || !Number.isFinite(camera.y) || !Number.isFinite(camera.scale)) home();
+    lastFrame = now;
+  }
   requestAnimationFrame(frame);
 }
 
@@ -379,9 +412,16 @@ const observer = new ResizeObserver(() => {
   if (performance.now() - lastInput < 1000) home();
 });
 observer.observe(stage);
+canvas.addEventListener('contextlost', (event) => event.preventDefault());
+canvas.addEventListener('contextrestored', () => {
+  resize();
+  paintTerrain(renderer, state.world);
+  drawStill();
+});
 resize();
 home();
 paintTerrain(renderer, state.world);
+drawStill();
 bindInput();
 document.addEventListener('visibilitychange', onVisibility);
 addEventListener('pagehide', () => {
@@ -393,7 +433,7 @@ if(loaded.away)resumePaper(state,loaded.away,paperServices());
 persist();
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.antColony = {
-    snapshot:()=>structuredClone(state),camera:()=>({...camera}),
+    snapshot:()=>structuredClone(state),camera:()=>({...camera}),errors:()=>[...errors],
     give(good,n) {
       if (!Number.isFinite(n)) return 0;
       if(good==='dna'){state.dna=Math.max(0,state.dna+Math.trunc(n));return state.dna;}
@@ -401,9 +441,31 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
       return Object.hasOwn(GOODS,good)?addGood(state,good,n):0;
     },
     openPanel:(name)=>ui.open(name),
+    raid:(kind='aphid',x=16,y=SURFACE-1)=>{
+      spawnRaid(state,kind,index(x,y));
+      return structuredClone(state.world.raid);
+    },
+    rally:()=>rally(state),
+    era:(n)=>{if([1,2,3,4].includes(n))state.era=n;return state.era;},
+    zoom:(scale)=>{if(camera.sizes.includes(scale)){camera.scale=scale;resize();constrainView();}return camera.scale;},
+    soldiers(n=2) {
+      const guards=state.ants.slice(0,n);
+      for(const ant of guards){ant.tier=2;ant.role='soldier';}
+      return guards.map((a)=>a.id);
+    },
     place(type,x,y) {
       if(!Number.isInteger(x)||!Number.isInteger(y)||!inside(x,y))return {error:'needsSpace'};
       return structuredClone(ui.place(type,x,y,true));
+    },
+    carve(x1,y1,x2,y2) {
+      let n=0;
+      for(let y=Math.min(y1,y2);y<=Math.max(y1,y2);y++) for(let x=Math.min(x1,x2);x<=Math.max(x1,x2);x++) {
+        if(!inside(x,y))continue;
+        const tile=index(x,y);
+        if(state.world.tiles[tile]!==OPEN){state.world.tiles[tile]=OPEN;state.world.changes.push(tile);n++;}
+      }
+      state.world.revision++;
+      return n;
     },
     tick(seconds) {
       if(!Number.isFinite(seconds)||seconds<=0)return state.time;

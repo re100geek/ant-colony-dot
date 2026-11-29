@@ -61,7 +61,7 @@ export function strikeRaid(state,ant,emit) {
   raid.hp=Math.max(0,raid.hp-damage);
   raid.stunUntil=state.time+0.15;
   raid.damage=damage;raid.damageAt=state.time;
-  state.world.emergency.health=raid.hp;
+  if(state.world.emergency)state.world.emergency.health=raid.hp;
   float(state,raid.tile,'−'+damage,'cost');
   emit('combat');
 }
