@@ -1,10 +1,15 @@
-import { SIZE, COLS, ROWS, SURFACE, OPEN, ROOM_TYPES, FOODS, OCCUPANCY, HATCH_TIME, GROW_TIME, row } from './config.js';
+import { GOODS, SIZE, COLS, ROWS, SURFACE, OPEN, ROOM_TYPES, FOODS, OCCUPANCY, HATCH_TIME, GROW_TIME, row } from './config.js';
 import { createWorld, roomTiles, adjacent } from './world.js';
 import { createAnt, startingAnts } from './ants.js';
-import { offlineReward, storageLimit } from './economy.js';
+import { offlineReward, storageLimit, emptyStock, newSatisfaction, income } from './economy.js';
+
+import { createSector } from './sector.js';
+import { newPaper } from './jobs.js';
+import { newDiplomacy, newPost, defaultStamps } from './expansion.js';
+import { saveExtras, restoreExtras, restoreRoomExtra } from './save-extras.js';
 
 export const SAVE_KEY = 'antColonyDot.save.v1';
-const VERSION = 1;
+const VERSION = 2;
 const finite = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
 const integer = (value, low, high) => Number.isInteger(value) && finite(value, low, high);
 
@@ -39,11 +44,18 @@ export function decodeTiles(runs) {
 }
 
 export function createGame() {
-  return {
-    world: createWorld(), ants: startingAnts(), young: [], seeds: 160, time: 0,
-    antSerial: 8, eggClock: 0, generation: 0, milestones: { ants: false, rooms: false },
-    settings: { speed: 1, sound: false, language: 'en', paused: false },
+  const state = {
+    world: createWorld(), ants: startingAnts(), young: [{age:0,tier:1},{age:0,tier:1}], time: 0,
+    stock: { ...emptyStock(), seed:12, wood:4, clay:2, timber:6, brick:3 }, drops:60, era:1,
+    antSerial:8, eggClock:0, generation:0, economyClock:0, deliveries:0, demand:{},
+    satisfaction:newSatisfaction(), sector:createSector(), paper:newPaper(), relics:[], relicSerial:0,
+    expedition:null, festivalUntil:0, hint:0, lastEvent:null, overflow:false, overflowShown:false,
+    diplomacy:newDiplomacy(), pendingRelic:null, quest:null, questNextAt:70, questSerial:0,
+    snapshots:[], stamps:defaultStamps(), post:newPost(), undo:[], flashUntil:0,
+    settings:{ speed:1,sound:false,language:'ko',paused:false },
   };
+  state.stats = { production:emptyStock(), consumption:emptyStock(), idle:[], ...income(state) };
+  return state;
 }
 
 function checkedRooms(rooms, tiles) {
@@ -54,26 +66,30 @@ function checkedRooms(rooms, tiles) {
         !integer(room.x, 0, COLS - 3) || !integer(room.y, SURFACE, ROWS - 2) ||
         !integer(room.level, 1, 5) || !integer(room.stock, 0, 8)) throw Error('room');
     const spots = roomTiles(room.x, room.y);
-    if (room.id !== spots[0]) throw Error('room id');
+    if (!integer(room.id,0,SIZE-1) || rooms.findIndex((r)=>r.id===room.id)!==i) throw Error('room id');
     for (const tile of spots) {
       if (tiles[tile] !== OPEN || occupied.has(tile)) throw Error('room tile');
       occupied.add(tile);
     }
   }
-  return rooms;
+  return rooms.map(restoreRoomExtra);
 }
 
 function checkedAnts(ants, tiles) {
   if (!Array.isArray(ants) || !ants.length || ants.length > SIZE * OCCUPANCY) throw Error('ants');
   const ids = new Set();
   const spots = new Uint16Array(SIZE);
-  return ants.map(({ id, role, tile, facing, cargo }) => {
+  return ants.map(({ id, role, tile, facing, cargo, tier, home, supply, injuredUntil }) => {
     if (!integer(id, 0, 1e9) || ids.has(id) || !['worker', 'soldier'].includes(role) ||
         tiles[tile] !== OPEN || ++spots[tile] > OCCUPANCY) throw Error('ant');
     ids.add(id);
     const ant = createAnt(id, tile, role);
     if (cargo && FOODS.includes(cargo.kind) && integer(cargo.value, 1, 3)) ant.cargo = cargo;
     ant.facing = facing === -1 ? -1 : 1;
+    ant.tier=integer(tier,1,3) ? tier : 1;
+    ant.home=integer(home,0,SIZE-1) ? home : null;
+    if (supply && integer(supply.roomId,0,SIZE-1) && ['timber','brick','tools'].includes(supply.key)) ant.supply=supply;
+    if (finite(injuredUntil,0,1e12)) ant.injuredUntil=injuredUntil;
     return ant;
   });
 }
@@ -94,7 +110,7 @@ function restoreSurface(state, data) {
   world.foodSerial = Math.max(3, ...world.foods.map((food) => food.id + 1),
     integer(data.foodSerial, 3, 1e9) ? data.foodSerial : 3);
   world.nextFood = finite(data.nextFood, 0, 1e12) ? data.nextFood : state.time + 38;
-  world.nextRaid = finite(data.nextRaid, 0, 1e12) ? data.nextRaid : state.time + 210;
+  world.nextEmergency = finite(data.nextEmergency, 0, 1e12) ? data.nextEmergency : state.time + 140;
   if (!Array.isArray(data.jobs)) return;
   const queued = new Set();
   for (const tile of data.jobs.slice(0, SIZE)) {
@@ -105,7 +121,16 @@ function restoreSurface(state, data) {
   }
 }
 
+function migrate(data) {
+  const map={ fungus:'mushroom',pantry:'store',brood:'nursery',guard:'forager' };
+  return {...data, version:2, stock:{...emptyStock(),seed:Math.max(0,Math.floor(data.seeds ?? 0)),timber:6,brick:3,wood:4,clay:2},
+    drops:60+Math.floor(Math.max(0,data.seeds ?? 0)/4), paper:{...newPaper(),nextAt:data.time+90},
+    rooms:data.rooms.map((r)=>({...r,type:map[r.type] ?? r.type,level:r.type==='guard'?1:r.level})),
+    ants:data.ants.map((a)=>({...a,tier:1})), young:data.young?.map((a)=>({...a,tier:1}))};
+}
+
 function restore(data) {
+  if (data.version===1) data=migrate(data);
   if (data.version !== VERSION || !integer(data.seed, 0, 2147483647) ||
       !finite(data.time, 0, 1e12) || !finite(data.savedAt, 0, 1e15)) throw Error('version');
   const state = createGame();
@@ -116,19 +141,26 @@ function restore(data) {
   state.time = data.time;
   state.ants = checkedAnts(data.ants, world.tiles);
   state.antSerial = Math.max(...state.ants.map((ant) => ant.id)) + 1;
-  state.seeds = finite(data.seeds, 0, storageLimit(world)) ? data.seeds : 160;
+  for (const key of Object.keys(GOODS)) {
+    if (integer(data.stock?.[key],0,1e9)) state.stock[key]=Math.min(data.stock[key],storageLimit(world));
+  }
+  state.drops=finite(data.drops,0,1e12) ? data.drops : 60;
   if (Array.isArray(data.young)) {
-    state.young = data.young.slice(0, SIZE).filter((item) => finite(item?.age, 0, HATCH_TIME + GROW_TIME));
+    state.young = data.young.slice(0,SIZE).filter((item)=>finite(item?.age,0,1e12)).map((a)=>({age:a.age,tier:integer(a.tier,1,3)?a.tier:1}));
   }
   state.generation = finite(data.generation, 0, 60) ? data.generation : 0;
   state.eggClock = finite(data.eggClock, 0, 12) ? data.eggClock : 0;
-  state.milestones = { ants: data.milestones?.ants === true, rooms: data.milestones?.rooms === true };
+
   const { speed, sound, language, paused } = data.settings ?? {};
   state.settings = {
     speed: [1, 2, 4].includes(speed) ? speed : 1, sound: sound === true,
-    language: language === 'ko' ? 'ko' : 'en', paused: paused === true,
+    language: language === 'en' ? 'en' : 'ko', paused: paused === true,
   };
   restoreSurface(state, data);
+  try { world.paved=decodeTiles(data.paved); } catch { world.paved=new Uint8Array(SIZE); }
+  world.paved=world.paved.map((v,id)=>world.tiles[id]===OPEN && row(id)>=SURFACE ? v : 0);
+  world.pavedCount=world.paved.reduce((n,v)=>n+v,0);
+  restoreExtras(state,data);
   return state;
 }
 
@@ -149,11 +181,11 @@ export function saveGame(state, existingOnly = false) {
   const { world } = state;
   const data = {
     version: VERSION, savedAt: Date.now(), seed: world.seed, tiles: encodeTiles(world.tiles),
-    rooms: world.rooms, ants: state.ants.map(({ id, role, tile, facing, cargo }) => ({ id, role, tile, facing, cargo })),
+    rooms: world.rooms, paved:encodeTiles(world.paved), ants: state.ants.map(({ id, role, tile, facing, cargo, tier, home, supply, injuredUntil }) => ({ id, role, tile, facing, cargo, tier, home, supply, injuredUntil })),
     jobs: world.jobs.map((job) => job.tile), foods: world.foods, foodSerial: world.foodSerial,
-    nextFood: world.nextFood, nextRaid: world.nextRaid, seeds: state.seeds, young: state.young,
+    nextFood: world.nextFood, nextEmergency: world.nextEmergency, stock:state.stock, drops:state.drops, young:state.young,
     time: state.time, eggClock: state.eggClock, generation: state.generation,
-    settings: state.settings, milestones: state.milestones,
+    settings: state.settings, ...saveExtras(state),
   };
   try {
     if (existingOnly && localStorage.getItem(SAVE_KEY) === null) return false;

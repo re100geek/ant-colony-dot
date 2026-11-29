@@ -32,11 +32,11 @@ export function createWorld(seed = Math.floor(Math.random() * 2147483647)) {
   const rooms = [{ id: index(15, 11), x: 15, y: 11, type: 'queen', level: 1, stock: 0 }];
   for (const tile of roomTiles(15, 11)) tiles[tile] = OPEN;
   return {
-    seed, tiles, rooms, jobs: [], particles: [], rejected: null, revision: 0, changes: [],
+    seed, tiles, paved: new Uint8Array(SIZE), pavedCount: 0, modules: [], rooms, jobs: [], particles: [], rejected: null, revision: 0, changes: [],
     foods: [14, 16, 18].map((x, id) => ({
       id, tile: index(x, SURFACE - 1), kind: FOODS[id], amount: 2, priority: 0,
     })),
-    nextFood: 38, foodSerial: 3, raid: null, nextRaid: 210,
+    nextFood: 38, foodSerial: 3, emergency: null, nextEmergency: 140, hadMold: false,
   };
 }
 
@@ -101,7 +101,7 @@ export function updateSurface(world, time) {
   const x = 8 + Math.floor(noise(world.seed, id, 41) * 17);
   const tile = index(x, SURFACE - 1);
   if (world.foods.length < 12 && !world.foods.some((food) => food.tile === tile)) {
-    world.foods.push({ id, tile, kind: FOODS[id % FOODS.length], amount: 2 + id % 3, priority: 0 });
+    world.foods.push({ id, tile, kind: FOODS[id % FOODS.length], amount: 3 + id % 2, priority: 0 });
   }
 }
 
@@ -117,7 +117,7 @@ export function planRoom(world, type, tile) {
     const top = y + dy;
     if (top < SURFACE || !inside(left, top) || !inside(left + 2, top + 1)) continue;
     const tiles = roomTiles(left, top);
-    if (tiles.every((id) => world.tiles[id] === OPEN && !roomAt(world, id))) {
+    if (tiles.every((id) => world.tiles[id] === OPEN && !roomAt(world, id) && !world.modules.some((m)=>m.tile===id))) {
       return { room: { id: tiles[0], x: left, y: top, type, level: 1, stock: 0 } };
     }
   }

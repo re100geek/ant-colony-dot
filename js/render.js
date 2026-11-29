@@ -1,3 +1,6 @@
+import { PADS, SECTOR_WIDTH, SECTOR_HEIGHT } from './sector.js';
+import { blueprint, missing } from './construction.js';
+import { synergy } from './expansion.js';
 import {
   WIDTH, HEIGHT, COLS, ROWS, TILE, SIZE, SURFACE, ENTRY, OPEN, STRIDE, DAY, HATCH_TIME,
   palette, ROOM_TYPES, index, row, column, center, clamp,
@@ -5,7 +8,7 @@ import {
 import { noise, roomAt, roomSpot } from './world.js';
 import { drawSprite, sprite } from './sprites.js';
 
-const bands = [[8, 'topsoil'], [15, 'clay'], [23, 'ochre'], [30, 'stone']];
+const bands = [[8, 'topsoil'], [15, 'clayEarth'], [23, 'ochre'], [30, 'stone']];
 const surfacePlants = ['grass', 'clover', 'grass', 'reed', 'flower'];
 
 export function weatherAt(seed, time) {
@@ -85,6 +88,7 @@ function drawTile(ctx, world, id) {
   ctx.fillStyle = palette[4];
   if (!openAt(id + COLS)) ctx.fillRect(left, top + TILE - 1, TILE, 1);
   if (room && y === room.y + 1) drawSprite(ctx, 'edge', left, top + 7);
+  if (world.paved?.[id]) drawSprite(ctx,'pavement',left,top);
 }
 
 // 월드 밖 여백을 같은 재질로 이어 그려 화면에 검은 띠가 남지 않게 한다
@@ -110,6 +114,7 @@ export function createRenderer(canvas) {
     canvas, ctx, terrain, ground,
     skyFill: tilePattern(ctx, 'sky'),
     rockFill: tilePattern(ctx, 'stone'),
+    mossFill: tilePattern(ctx, 'mossTile'),
   };
 }
 
@@ -145,7 +150,7 @@ export function resizeView(renderer, camera, width, height) {
   if (!camera.sizes.includes(camera.scale)) camera.scale = camera.sizes[1];
   const step = camera.scale;
   // 가로가 월드보다 넓으면 월드 폭에 딱 맞춘다(양옆은 페이지 배경으로 액자처럼)
-  renderer.canvas.width = Math.max(step, Math.min(Math.floor(width / step), WIDTH) * step);
+  renderer.canvas.width = Math.max(step, Math.min(Math.floor(width / step), camera.sector ? SECTOR_WIDTH : WIDTH) * step);
   renderer.canvas.height = Math.max(step, Math.floor(height / step) * step);
   renderer.ctx.imageSmoothingEnabled = false;
   constrain(renderer, camera);
@@ -155,8 +160,9 @@ export function constrain(renderer, camera) {
   const scale = camera.scale;
   const width = renderer.canvas.width / scale;
   const height = renderer.canvas.height / scale;
-  camera.x = width >= WIDTH ? (WIDTH - width) / 2 : clamp(camera.x, 0, WIDTH - width);
-  camera.y = height >= HEIGHT ? (HEIGHT - height) / 2 : clamp(camera.y, 0, HEIGHT - height);
+  const w=camera.sector?SECTOR_WIDTH:WIDTH,h=camera.sector?SECTOR_HEIGHT:HEIGHT;
+  camera.x = width >= w ? (w - width) / 2 : clamp(camera.x, 0, w - width);
+  camera.y = height >= h ? (h - height) / 2 : clamp(camera.y, 0, h - height);
 }
 
 export function toWorld(renderer, camera, point) {
@@ -172,7 +178,26 @@ function drawRooms(ctx, state) {
   const { world, time, young } = state;
   for (const room of world.rooms) {
     const [x, y] = center(roomSpot(room));
-    drawSprite(ctx, ROOM_TYPES[room.type].art, x - 3, y - 3);
+    if (blueprint(room)) ctx.globalAlpha=0.35;
+    drawSprite(ctx,room.type+'Mark',x-3,y-3);
+    ctx.globalAlpha=1;
+    if (blueprint(room)) {
+      dotted(ctx,room.x*TILE,room.y*TILE,24,16);
+      ctx.fillStyle=palette[10];
+      const count=missing(room).reduce((n,[,amount])=>n+amount,0);
+      for(let i=0;i<count;i++)ctx.fillRect(x-8+i*2,y+6,1,1);
+      continue;
+    }
+    const sy=synergy(world,room);
+    if (sy.speed || sy.queen || sy.rest || state.relics.some((r)=>r.equipped?.roomId===room.id)) {
+      ctx.fillStyle=palette[20];ctx.fillRect(x-4,y-5,2,1);
+    }
+    if (room.mode==='idle'||room.mode==='overtime') {
+      ctx.fillStyle=palette[room.mode==='idle'?16:10];ctx.fillRect(x+6,y-5,2,1);
+    }
+    if (state.quest?.target===room.id && Math.floor(time*4)%2) {
+      ctx.fillStyle=palette[11];ctx.fillRect(x-8,y-3,1,1);ctx.fillRect(x-6,y-5,1,1);
+    }
     for (let i = 0; i < room.stock; i++) {
       const side = i < 4 ? -1 : 1;
       drawSprite(ctx, 'seed', x + side * (7 + (i % 2) * 2) - 2, y + 8 - Math.floor(i % 4 / 2) * 2, side > 0);
@@ -183,7 +208,7 @@ function drawRooms(ctx, state) {
       drawSprite(ctx, 'queen', x - 6 + offset, y + 1, phase > 22.5);
     }
   }
-  const cradle = world.rooms.find((room) => room.type === 'brood') ?? world.rooms[0];
+  const cradle = world.rooms.find((room) => room.type === 'nursery' && !blueprint(room)) ?? world.rooms[0];
   const [x, y] = center(roomSpot(cradle));
   for (const [i, item] of young.slice(0, 5).entries()) {
     const worm = item.age >= HATCH_TIME;
@@ -203,6 +228,7 @@ function drawAnts(ctx, state) {
     const y = fromY + Math.round((nextY - fromY) * ant.progress) + [0, -1, 1][slot];
     const pose = ((Math.floor(ant.walk / STRIDE) % 4) + 4) % 4;
     drawSprite(ctx, ant.role + pose, x - 4, y - (ant.role === 'worker' ? 3 : 4), ant.facing < 0);
+    if (ant.supply) drawSprite(ctx,ant.supply.key,x+ant.facing*4-2,y-7);
     if (ant.cargo) drawSprite(ctx, ant.cargo.kind, x + ant.facing * 4 - 2, y - 6 + pose % 2);
   }
 }
@@ -214,8 +240,8 @@ function drawActivity(ctx, state, visualTime) {
     drawSprite(ctx, food.kind, x - 2, y - 2);
     if (food.priority > time) drawSprite(ctx, 'flag', x - 2, y - 9 - Math.floor(time * 4) % 2);
   }
-  if (world.raid) {
-    const [x, y] = center(world.raid.tile);
+  if (world.emergency?.kind==='raid') {
+    const [x, y] = center(world.emergency.tile);
     drawSprite(ctx, 'bug', x - 4, y - 9 + Math.floor(time * 5) % 2);
   }
   for (const job of world.jobs) {
@@ -258,17 +284,73 @@ function drawWeather(ctx, state) {
   }
 }
 
-export function render(renderer, state, camera, visualTime) {
+function dotted(ctx,x,y,w,h) {
+  ctx.fillStyle=palette[10];
+  for(let i=0;i<w;i+=3){ctx.fillRect(x+i,y,1,1);ctx.fillRect(x+i,y+h-1,1,1);}
+  for(let i=0;i<h;i+=3){ctx.fillRect(x,y+i,1,1);ctx.fillRect(x+w-1,y+i,1,1);}
+}
+
+function drawExtras(ctx,state,preview) {
+  for (const m of state.world.modules) {
+    const [x,y]=center(m.tile);
+    drawSprite(ctx,'silo',x-4,y-4);
+    if(m.active) {
+      ctx.fillStyle=palette[16];ctx.fillRect(x+Math.floor(state.time*5)%3,y-5,2,1);
+    }
+  }
+  for (const [i,n] of state.diplomacy.neighbors.entries()) {
+    const x=149+i*9,y=50;
+    drawSprite(ctx,'tinyFlag',x,y);
+    ctx.fillStyle=palette[{neutral:16,ally:20,rival:22,absorbed:10}[n.state]];
+    ctx.fillRect(x,y,2,2);
+  }
+  const transport=state.sector.transport;
+  if(transport) {
+    const progress=(state.time-transport.at)/0.3;
+    const i=Math.floor(progress);
+    if(i<transport.path.length) {
+      const [x,y]=center(transport.path[i]);
+      const [tx,ty]=center(transport.path[i+1]??transport.path[i]);
+      const a=progress-i;
+      const px=x+Math.round((tx-x)*a),py=y+Math.round((ty-y)*a);
+      drawSprite(ctx,'worker'+Math.floor(state.time*8)%4,px-4,py-3,tx<x);
+      drawSprite(ctx,transport.key,px+(tx<x?-7:2),py-6);
+    }
+  }
+  const event=state.world.emergency;
+  if(event?.kind==='mold') {
+    const [x,y]=center(event.tile);
+    ctx.fillStyle=palette[22];ctx.fillRect(x-2,y-7,2,2);
+  }
+  if(preview)for(const cell of preview.stamp.cells) dotted(ctx,(preview.x+cell.dx)*TILE,(preview.y+cell.dy)*TILE,24,16);
+}
+
+function renderSector(ctx,state,moss) {
+  ctx.fillStyle=moss;ctx.fillRect(-WIDTH,-HEIGHT,WIDTH*3,HEIGHT*3);
+  for(let y=0;y<SECTOR_HEIGHT;y+=TILE)for(let x=0;x<SECTOR_WIDTH;x+=TILE) {
+    if (noise(state.world.seed,x,y+15)<0.035) drawSprite(ctx,'root',x,y);
+  }
+  for(const [i,[x,y]] of PADS.entries()) {
+    ctx.fillStyle=palette[2];ctx.fillRect(x*TILE,y*TILE,24,16);
+    dotted(ctx,x*TILE,y*TILE,24,16);
+    const type=i===0?'store':state.sector.rooms.find((r)=>r.id===i)?.type;
+    if(type)drawSprite(ctx,type+'Mark',x*TILE+8,y*TILE+5);
+  }
+}
+
+export function render(renderer, state, camera, visualTime, preview) {
   const { canvas, ctx, terrain } = renderer;
   ctx.fillStyle = palette[1];
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const scale = camera.scale;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, -Math.round(camera.x) * scale, -Math.round(camera.y) * scale);
+  if(camera.sector) {renderSector(ctx,state,renderer.mossFill);ctx.restore();return;}
   fillSurroundings(renderer, camera, scale);
   ctx.drawImage(terrain, 0, 0);
   drawRooms(ctx, state);
   drawActivity(ctx, state, visualTime);
+  drawExtras(ctx,state,preview);
   drawAnts(ctx, state);
   drawWeather(ctx, state);
   ctx.restore();

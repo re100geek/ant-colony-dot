@@ -16,63 +16,35 @@
         <canvas id="brand-ant" width="28" height="24" aria-hidden="true"></canvas>
         <h1>Ant Colony <span>Dot</span></h1>
       </div>
-      <button id="menu" data-text="menu" aria-expanded="false" aria-controls="menu-panel"></button>
+      <button id="menu" data-text="menu" aria-expanded="false" aria-controls="sheet"></button>
     </header>
 
     <section class="field" aria-labelledby="scene-label">
       <canvas id="field" tabindex="0" aria-label="Colony cross-section"></canvas>
+      <div id="colony-hud" class="colony-hud">
+        <div><b id="era"></b><button id="net"></button><span id="materials"></span></div>
+        <div><span id="inhabitants"></span><nav id="hud-nav"><button data-panel="stats"></button><button data-panel="paper"></button><button data-panel="expedition"></button><button data-panel="sector"></button></nav></div>
+      </div>
       <div class="field-label" id="scene-label">
         <span id="weather"></span><span class="divider" aria-hidden="true"></span><span id="clock"></span>
       </div>
       <button id="home" class="home" data-text="home"></button>
-
+      <button id="quest" class="quest" data-text="quest" hidden></button>
+      <section id="emergency" class="emergency" role="status" hidden></section>
+      <div id="outpost" class="outpost" hidden></div>
+      <div id="flash" aria-hidden="true" hidden></div>
       <p id="toast" role="status" aria-live="polite" hidden></p>
 
-      <section id="room-sheet" class="sheet" aria-labelledby="room-name" hidden>
-        <div class="sheet-heading">
-          <h2 id="room-name"></h2>
-          <button id="close-sheet" data-text="close"></button>
-        </div>
-        <p id="room-description"></p>
-        <div class="actions">
-          <button id="upgrade"></button>
-          <button id="remove" data-text="remove"></button>
-        </div>
-      </section>
-
-      <section id="build-panel" class="sheet" aria-labelledby="build-label" hidden>
-        <div class="sheet-heading">
-          <h2 id="build-label" data-text="buildLabel"></h2>
-          <button id="close-build" data-text="close"></button>
-        </div>
-        <div id="room-options"></div>
-      </section>
-
-      <section id="menu-panel" class="sheet menu-sheet" aria-labelledby="menu-label" hidden>
-        <div class="sheet-heading">
-          <h2 id="menu-label" data-text="menu"></h2>
-          <button id="close-menu" data-text="close"></button>
-        </div>
-        <p id="help" data-text="help"></p>
-        <div class="actions">
-          <button id="language"></button>
-          <button id="save" data-text="save"></button>
-          <button id="reset"></button>
-        </div>
+      <section id="sheet" class="sheet" aria-labelledby="sheet-title" hidden>
+        <div class="sheet-heading"><h2 id="sheet-title"></h2><button id="close-sheet" data-text="close"></button></div>
+        <div id="sheet-content"></div>
       </section>
     </section>
 
     <footer class="console">
-      <div class="stats">
-        <div class="stat"><canvas data-icon="seed" width="22" height="22" aria-hidden="true"></canvas>
-          <span><span data-text="seeds"></span><strong id="seeds"></strong></span></div>
-        <div class="stat"><canvas data-icon="worker0" width="22" height="22" aria-hidden="true"></canvas>
-          <span><span data-text="ants"></span><strong id="population"></strong></span></div>
-        <div class="stat"><canvas data-icon="egg" width="22" height="22" aria-hidden="true"></canvas>
-          <span><span data-text="eggs"></span><strong id="eggs"></strong></span></div>
-      </div>
       <nav class="controls" aria-label="Game controls">
-        <button id="build" data-text="build" aria-expanded="false" aria-controls="build-panel"></button>
+        <button id="undo" data-text="undo"></button>
+        <button id="build" data-text="build" aria-expanded="false" aria-controls="sheet"></button>
         <div class="speeds" aria-label="Speed">
           <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button>
         </div>

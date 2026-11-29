@@ -1,11 +1,14 @@
 import {
-  SIZE, OPEN, SURFACE, STEP, STRIDE, OCCUPANCY, HATCH_TIME, GROW_TIME, index, row, column, nightAt,
+  SIZE, OPEN, SURFACE, STEP, PAVED_BOOST, STRIDE, OCCUPANCY, HATCH_TIME, GROW_TIME, index, row, column, nightAt,
 } from './config.js';
 import { adjacent, noise, roomSpot, burst } from './world.js';
-import { addSeeds, capacity, eggInterval, growthRate, totalLevel } from './economy.js';
+import { addSeeds, addGood, pay, capacityFor, satisfaction, eggInterval, growthRate, totalLevel, built } from './economy.js';
+
+import { blueprint, deliveryOrder, missing } from './construction.js';
+import { relicEffect, synergy } from './expansion.js';
 
 export function createAnt(id, tile, role = 'worker') {
-  return { id, role, tile, next: null, progress: 0, facing: 1, walk: 0, state: 'IDLE',
+  return { id, role, tier: 1, home: null, tile, next: null, progress: 0, facing: 1, walk: 0, state: 'IDLE',
     cargo: null, foodId: null, retries: 0, retryAt: 0, decisionAt: 0 };
 }
 
@@ -89,7 +92,9 @@ function onRoute(state, ant, target, mode, context) {
 function advanceMotion(state, ant, dt, context) {
   if (ant.next === null) return false;
   const restLevel = totalLevel(state.world, 'rest');
-  ant.progress += dt * (1 + Math.min(0.22, restLevel * 0.035)) / STEP;
+  const paved = state.world.paved[ant.tile] ? PAVED_BOOST : 1;
+  const movement = ant.home === null ? 0 : relicEffect(state,'movement',ant.home);
+  ant.progress += dt * paved * (1 + movement + Math.min(0.22, restLevel * 0.035)) / STEP;
   ant.walk += dt;
   if (ant.progress >= 1) {
     context.counts[ant.tile]--;
@@ -124,13 +129,15 @@ function foodTarget(state, ant, context) {
 function forage(state, ant, context) {
   const { world } = state;
   if (ant.cargo) {
-    const stores = world.rooms.filter((room) => room.type === 'pantry');
+    const stores = world.rooms.filter((room) => room.type === 'store' && built(room) && room.mode !== 'idle');
     const target = closest(world, ant.tile,
       (stores.length ? stores : [world.rooms[0]]).map(roomSpot), context.navigate, context.counts);
     if (target === null) return false;
     const mode = row(ant.tile) < SURFACE ? 'CARRY' : 'RETURN';
     if (onRoute(state, ant, target, mode, context)) {
       addSeeds(state, ant.cargo.value);
+      if (ant.cargo.kind === 'leaf') addGood(state, 'wood', 1);
+      if (++state.deliveries % 3 === 0) addGood(state, 'timber', 1);
       const room = world.rooms.find((item) => roomSpot(item) === target);
       room.stock = Math.min(8, room.stock + 1);
       ant.cargo = null;
@@ -189,7 +196,7 @@ function dig(state, ant, context) {
 
 function rest(state, ant, context) {
   if (!nightAt(state.time) || ant.cargo) return false;
-  const rooms = state.world.rooms.filter((room) => room.type === 'rest');
+  const rooms = state.world.rooms.filter((room) => room.type === 'rest' && built(room) && room.mode !== 'idle');
   if (!rooms.length) return false;
   const room = rooms[ant.id % rooms.length];
   const spot = index(room.x + ant.id % 3, room.y + Math.floor(ant.id / 3) % 2);
@@ -201,73 +208,86 @@ function rest(state, ant, context) {
 function wander(state, ant, context) {
   if (state.time < ant.decisionAt) return;
   const { world, time } = state;
-  const home = world.rooms[ant.id % world.rooms.length];
+  const rooms = world.rooms.filter(built);
+  const home = rooms.find((r)=>r.id===ant.home) ?? rooms[ant.id % rooms.length];
   const phase = Math.floor(time / 4 + ant.id / 8);
   const target = index(home.x + (ant.id + phase) % 3, home.y + phase % 2);
   if (onRoute(state, ant, target, 'WANDER', context)) ant.decisionAt = time + 0.6;
 }
 
 function defend(state, ant, context) {
-  const raid = state.world.raid;
-  if (!raid || ant.role !== 'soldier') return false;
-  if (onRoute(state, ant, raid.tile, 'GUARD', context)) {
-    raid.health -= context.dt * (1 + totalLevel(state.world, 'guard'));
+  const event = state.world.emergency;
+  if (!event || ant.tier !== 2) return false;
+  if (event.kind === 'mold' && !event.squad?.includes(ant.id)) return false;
+  if (onRoute(state, ant, event.tile, 'GUARD', context) && event.kind === 'raid') {
+    event.health -= context.dt;
   }
   return true;
 }
 
-function updateRaid(state) {
-  const { world, time } = state;
-  if (time >= world.nextRaid) {
-    world.nextRaid = time + 200 + noise(world.seed, Math.floor(time), 24) * 80;
-    world.raid = { tile: index(16, SURFACE - 1), health: 4, until: time + 18 };
+function build(state, ant, context) {
+  const { world } = state;
+  if (ant.supply) {
+    const { roomId, key } = ant.supply;
+    const room = world.rooms.find((r) => r.id === roomId && blueprint(r));
+    if (!room || !missing(room).some(([k,n]) => k===key && n)) {
+      addGood(state,key,1);
+      ant.supply=null;
+      return false;
+    }
+    if (onRoute(state,ant,roomSpot(room),'BUILD',context)) {
+      room.delivered[key]++;
+      ant.supply=null;
+    }
+    return true;
   }
-  const raid = world.raid;
-  if (!raid) return;
-  if (raid.health <= 0) {
-    burst(world, raid.tile, time, 'hatch');
-    world.raid = null;
-  } else if (time >= raid.until) {
-    const food = world.foods.find((item) => item.amount > 1);
-    if (food) food.amount--;
-    world.raid = null;
+  const order=deliveryOrder(state,context.builders,ant);
+  if (!order || ant.cargo) return false;
+  const storage=world.rooms.find((r)=>r.type==='store' && built(r)) ?? world.rooms[0];
+  ant.foodId=null;
+  if (onRoute(state,ant,roomSpot(storage),'SUPPLY',context) && pay(state,{[order.key]:1})) {
+    ant.supply={roomId:order.room.id,key:order.key};
   }
+  return true;
 }
 
 function grow(state, dt, counts, emit) {
   const { world } = state;
-  const limit = capacity(world);
+  const viable = [1,2,3].find((tier) => {
+    const eligible = world.rooms.filter((r) => r.type === ['burrow','forager','artisan'][tier-1] && built(r) && r.mode!=='idle');
+    const beds = (tier===1 ? 10 : 0) + eligible.reduce((n,r)=>n + (tier===1 ? 4 : 3)*r.level +
+      synergy(world,r).beds,0);
+    return beds > state.ants.filter((a)=>a.tier===tier).length + state.young.filter((a)=>a.tier===tier).length &&
+      satisfaction(state,tier)>=0.6;
+  });
   state.eggClock += dt;
-  const interval = eggInterval(world);
-  if (state.eggClock >= interval) {
-    state.eggClock = interval;
-    if (state.young.length + state.ants.length < limit) {
-      state.eggClock = 0;
-      state.young.push({ age: 0 });
-    }
+  if (state.eggClock >= eggInterval() && viable) {
+    state.eggClock = 0;
+    state.young.push({ age: 0, tier: viable });
   }
-  const home = world.rooms.find((room) => room.type === 'brood') ?? world.rooms[0];
+  const home = world.rooms.find((room) => room.type === 'nursery' && built(room) && room.mode!=='idle') ?? world.rooms[0];
   for (let i = state.young.length - 1; i >= 0; i--) {
     const young = state.young[i];
     const previous = young.age;
-    young.age = Math.min(HATCH_TIME + GROW_TIME, young.age + dt * growthRate(world));
+    const residence=world.rooms.find((r)=>r.type===['burrow','forager','artisan'][young.tier-1] && built(r) && r.mode!=='idle');
+    const modifier=residence ? (synergy(world,residence).queen?0.10:0) - (residence.mode==='overtime'?0.10:0) : 0;
+    young.age += dt * growthRate(world)*(1+modifier);
     if (previous < HATCH_TIME && young.age >= HATCH_TIME) {
       burst(world, roomSpot(home), state.time, 'hatch');
       emit('hatch');
     }
-    if (young.age < HATCH_TIME + GROW_TIME || state.ants.length >= limit) continue;
-    const tile = [home.y, home.y + 1].flatMap((y) => [0, 1, 2].map((x) => index(home.x + x, y)))
-      .find((id) => counts[id] < OCCUPANCY);
-    if (tile === undefined) continue;
-    const id = state.antSerial++;
-    const chance = Math.min(0.6, 0.12 + totalLevel(world, 'guard') * 0.09);
-    const role = noise(world.seed, id, 33) < chance ? 'soldier' : 'worker';
-    state.ants.push(createAnt(id, tile, role));
+    if (young.age < HATCH_TIME + GROW_TIME || state.ants.filter((a)=>a.tier===young.tier).length >= capacityFor(world,young.tier)+2) continue;
+    const tile=roomTilesFor(home).find((id)=>counts[id]<OCCUPANCY);
+    if (tile===undefined) continue;
+    const ant=createAnt(state.antSerial++,tile,young.tier===2?'soldier':'worker');
+    ant.tier=young.tier;
+    state.ants.push(ant);
     counts[tile]++;
-    state.young.splice(i, 1);
-    burst(world, tile, state.time, 'hatch');
+    state.young.splice(i,1);
   }
 }
+
+const roomTilesFor = (room) => [room.y,room.y+1].flatMap((y)=>[0,1,2].map((x)=>index(room.x+x,y)));
 
 export function updateAnts(state, dt, navigate, emit) {
   const counts = new Uint16Array(SIZE);
@@ -277,11 +297,18 @@ export function updateAnts(state, dt, navigate, emit) {
   }
   const context = { counts, navigate, emit, dt };
   context.diggers = diggersFor(state, context);
-  updateRaid(state);
+  const building = state.world.rooms.some((r)=>blueprint(r) && missing(r).some(([key,n])=>n && state.stock[key]));
+  const carriers = state.ants.filter((a)=>a.supply);
+  const candidates = building ? state.ants.filter((a)=>a.tier===1 && !a.cargo && !a.supply) : [];
+  context.builders = new Set([...carriers,...candidates.slice(0,Math.max(0,2-carriers.length))].map((a)=>a.id));
   for (const ant of state.ants) {
     if (advanceMotion(state, ant, dt, context) || state.time < ant.decisionAt) continue;
-    if (dig(state, ant, context) || defend(state, ant, context) || rest(state, ant, context)) continue;
-    if (ant.role === 'worker' && forage(state, ant, context)) continue;
+    if (ant.injuredUntil > state.time) { ant.state='REST'; continue; }
+    if (build(state,ant,context) || defend(state,ant,context)) continue;
+    if (!context.diggers.has(ant.id) && ant.tier!==2 &&
+        (ant.cargo || !nightAt(state.time) || !state.world.rooms.some((r)=>r.type==='rest' && built(r))) &&
+        forage(state,ant,context)) continue;
+    if (dig(state, ant, context) || rest(state, ant, context)) continue;
     wander(state, ant, context);
   }
   grow(state, dt, counts, emit);

@@ -27,14 +27,6 @@ export const HATCH_TIME = 60;
 export const GROW_TIME = 120;
 export const OFFLINE_CAP = 8 * 3600;
 export const SAVE_INTERVAL = 5;
-export const ROOM_TYPES = {
-  queen: { cost: 0, art: 'queenMark' },
-  brood: { cost: 30, art: 'broodMark' },
-  pantry: { cost: 45, art: 'pantryMark' },
-  fungus: { cost: 60, art: 'fungusMark' },
-  rest: { cost: 50, art: 'restMark' },
-  guard: { cost: 120, art: 'guardMark' },
-};
 export const FOODS = ['seed', 'leaf', 'sugar'];
 export const index = (x, y) => y * COLS + x;
 export const column = (id) => id % COLS;
@@ -43,3 +35,11 @@ export const inside = (x, y) => x >= 0 && x < COLS && y >= 0 && y < ROWS;
 export const center = (id) => [column(id) * TILE + TILE / 2, row(id) * TILE + TILE / 2];
 export const nightAt = (time) => time % DAY >= 104;
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+export { GOODS, TIERS, ERAS, ROOMS, ROOMS as ROOM_TYPES } from './data.js';
+export const COLS2 = 20;
+export const ROWS2 = 12;
+export const PAPER_PERIOD = 90;
+export const TRADE_PERIOD = 20;
+export const EXPEDITION_TIME = 60;
+export const PAVED_BOOST = 1.35;

@@ -1,60 +1,218 @@
-import { OFFLINE_CAP, EGG_TIME, ROOM_TYPES } from './config.js';
+import { EGG_TIME, OFFLINE_CAP, GOODS, TIERS, ERAS, ROOMS, clamp } from './config.js';
 
-export const totalLevel = (world, type) => world.rooms
-  .reduce((sum, room) => sum + (room.type === type ? room.level : 0), 0);
-export const capacity = (world) => 6 + world.rooms.reduce((sum, room) => sum + room.level * 4, 0);
-export const storageLimit = (world) => 240 + 100 * totalLevel(world, 'pantry');
-export const upgradeCost = (room) => room.level ** 2 * 40;
-export const eggInterval = (world) => Math.max(5, EGG_TIME / (1 + 0.08 *
-  (totalLevel(world, 'pantry') + totalLevel(world, 'brood'))));
-export const growthRate = (world) => 1 + 0.18 * totalLevel(world, 'brood');
+import { relicEffect, synergy, siloFactor, productionPay, tradeFactor } from './expansion.js';
 
-export function addSeeds(state, quantity) {
-  state.seeds = Math.min(storageLimit(state.world), state.seeds + quantity);
-}
+export const built = (room) => room.state !== 'blueprint';
+export const totalLevel = (world, type) => world.rooms.reduce((n, r) => n + (r.type === type && built(r) ? r.level : 0), 0);
+export const emptyStock = () => Object.fromEntries(Object.keys(GOODS).map((key) => [key, 0]));
+export const storageLimit = (world) => 300 + 200 * totalLevel(world, 'store');
+export const growthRate = (world) => 1 + 0.15 * world.rooms.reduce((n,r)=>n+(r.type==='nursery'&&built(r)&&r.mode!=='idle'?r.level:0),0);
+export const eggInterval = () => EGG_TIME;
+export const upgradeCost = (room) => ({ timber: 3 * room.level, brick: 2 * room.level, drops: 20 * room.level ** 2 });
+export const nextTier = (room) => ['burrow', 'forager', 'artisan'][ROOMS[room.type]?.tier] ?? null;
+export const tierCounts = (state) => [1, 2, 3].map((tier) => state.ants.filter((ant) => ant.tier === tier).length);
+export const capacityFor = (world, tier) => (tier === 1 ? 10 : 0) + world.rooms.reduce((n, r) =>
+  n + (built(r) && ROOMS[r.type]?.tier === tier ? ROOMS[r.type].beds * r.level + synergy(world,r).beds : 0), 0);
+export const capacity = (world) => [1, 2, 3].reduce((n, tier) => n + capacityFor(world, tier), 0);
+export const canPay = (state, cost) => Object.entries(cost).every(([key,n]) => (key === 'drops' ? state.drops : state.stock[key]) >= n);
 
-export function spend(state, quantity) {
-  if (state.seeds < quantity) return false;
-  state.seeds -= quantity;
+export function pay(state, cost) {
+  if (!canPay(state, cost)) return false;
+  for (const [key, n] of Object.entries(cost)) {
+    if (key === 'drops') state.drops -= n;
+    else state.stock[key] -= n;
+  }
   return true;
 }
 
+export function addGood(state, key, quantity) {
+  if (!Object.hasOwn(GOODS, key) || !Number.isFinite(quantity)) return 0;
+  const before = state.stock[key];
+  const next = before + Math.trunc(quantity);
+  state.stock[key] = clamp(next, 0, storageLimit(state.world));
+  if (next > state.stock[key] && !state.overflowShown) state.overflow = true;
+  return state.stock[key] - before;
+}
+
+export const addSeeds = (state, n) => addGood(state, 'seed', n);
+export const spend = (state, n) => pay(state, { seed: n });
+export const newSatisfaction = () => Object.fromEntries(Object.entries(TIERS).map(([tier, info]) =>
+  [tier, Object.fromEntries(Object.keys({ ...info.required, ...info.bonus }).map((key) => [key, 0]))]));
+
+export function satisfaction(state, tier, kind = 'required') {
+  const keys = Object.keys(TIERS[tier][kind]);
+  return keys.reduce((n, key) => n + state.satisfaction[tier][key], 0) / keys.length;
+}
+
 export function upgrade(state, room) {
+  if (!built(room)) return 'blueprint';
   if (room.level >= 5) return 'maxLevel';
-  if (!spend(state, upgradeCost(room))) return 'poor';
+  if (!pay(state, upgradeCost(room))) return 'materials';
   room.level++;
   return 'upgraded';
 }
 
-export function reclaim(state, room) {
-  const price = ROOM_TYPES[room.type].cost;
-  addSeeds(state, Math.floor(price / 2));
+export function promote(state, room) {
+  const target = nextTier(room);
+  if (!target || !built(room)) return 'upgradeUnavailable';
+  if (state.era < ROOMS[target].era) return 'locked';
+  if (satisfaction(state, ROOMS[room.type].tier) < 0.7) return 'lowNeeds';
+  const cost = Object.fromEntries(Object.entries(ROOMS[target].cost).map(([key, n]) => [key, Math.ceil(n * 0.6)]));
+  cost.drops += 30;
+  if (!pay(state, cost)) return 'materials';
+  room.type = target;
+  for (const ant of state.ants) {
+    if (ant.home !== room.id) continue;
+    ant.tier = ROOMS[target].tier;
+    ant.role = ant.tier === 2 ? 'soldier' : 'worker';
+  }
+  return 'promoted';
+}
+
+export function assignHomes(state) {
+  const occupied = new Map();
+  const homes = state.world.rooms.filter((r) => built(r) && ROOMS[r.type].tier);
+  for (const ant of state.ants) {
+    if (homes.some((r) => r.id === ant.home && ROOMS[r.type].tier === ant.tier)) {
+      occupied.set(ant.home, (occupied.get(ant.home) ?? 0) + 1);
+      continue;
+    }
+    ant.home = null;
+  }
+  for (const ant of state.ants) {
+    if (ant.home !== null) continue;
+    const room = homes.find((r) => ROOMS[r.type].tier === ant.tier &&
+      (occupied.get(r.id) ?? 0) < ROOMS[r.type].beds * r.level + synergy(state.world,r).beds);
+    if (!room) continue;
+    ant.home = room.id;
+    occupied.set(room.id, (occupied.get(room.id) ?? 0) + 1);
+  }
+}
+
+export function productionFactor(state) {
+  return 1 + 0.04 * state.diplomacy.absorbed + (state.paper.buff === 'edited' ? 0.2 * (1 + relicEffect(state,'paperBoost')) : 0);
+}
+
+export function operation(state, room) {
+  const recipe = ROOMS[room.type].recipe;
+  if (!recipe || !built(room) || room.mode==='idle' || !productionPay(state, recipe.input)) return 0;
+  return room.damage >= 2 ? 0 : room.damagedUntil > state.time ? 0.5 : 1;
+}
+
+function processRooms(state, dt, production, consumption, idle) {
+  for (const module of state.world.modules) module.active=false;
+  for (const room of state.world.rooms) {
+    const recipe = ROOMS[room.type].recipe;
+    if (!recipe || !built(room)) continue;
+    const work = operation(state, room);
+    const silo = siloFactor(state,room,dt,consumption,Boolean(work));
+    const multiplier = (productionFactor(state) + synergy(state.world,room).speed +
+      relicEffect(state,'roomSpeed',room.id) + silo) * (room.mode==='overtime' ? 1.5 : 1);
+    const factor = work * room.level * multiplier;
+    const rate = 60 / recipe.seconds;
+    for (const [key, n] of Object.entries(recipe.input)) consumption[key] += room.mode==='idle' ? 0 : n * rate * room.level * multiplier;
+    for (const [key, n] of Object.entries(recipe.output)) production[key] += n * rate * factor;
+    if (!factor) idle.push(room.type);
+    room.work = (room.work ?? 0) + dt * factor;
+    while (room.work >= recipe.seconds && productionPay(state,recipe.input) && pay(state, recipe.input)) {
+      room.work -= recipe.seconds;
+      for (const [key, n] of Object.entries(recipe.output)) addGood(state, key, n);
+    }
+  }
+}
+
+function consume(state, dt, counts, consumption) {
+  const alpha = 1 - Math.exp(-dt / 15);
+  for (const [tier, info] of Object.entries(TIERS)) {
+    const population = counts[tier - 1];
+    for (const [key, rate] of Object.entries({ ...info.required, ...info.bonus })) {
+      const id = tier + ':' + key;
+      const demand = population * rate;
+      consumption[key] += demand;
+      const balance = (state.demand[id] ?? 0) + demand * dt / 60;
+      let served = state.stock[key] > 0;
+      if (balance >= 1 && served && population) served = pay(state, { [key]: Math.floor(balance) });
+      state.demand[id] = balance % 1;
+      state.satisfaction[tier][key] += (Number(served) - state.satisfaction[tier][key]) * alpha;
+    }
+  }
+}
+
+export function income(state, counts = tierCounts(state)) {
+  const overtime=state.world.rooms.filter((r)=>ROOMS[r.type].tier&&r.mode==='overtime').length;
+  const happiness = (1+relicEffect(state,'paperBoost')) * (state.paper.buff === 'edited' ? 0.12 : state.paper.buff === 'plain' ? 0.08 : 0) +
+    totalLevel(state.world, 'rest') * 0.05 - 0.05*overtime;
+  const festival = state.festivalUntil > state.time ? 0.15 : 0;
+  const tax = counts.reduce((n, count, i) => {
+    const tier = i + 1;
+    return n + count * TIERS[tier].tax * (0.5 + 0.5 * satisfaction(state, tier)) *
+      (1 + 0.15 * clamp(satisfaction(state, tier, 'bonus') + happiness, 0, 1) + festival);
+  }, 0) * (1 + relicEffect(state,'tax') + 0.03 * state.diplomacy.absorbed);
+  const upkeep = [...state.world.rooms, ...state.sector.rooms].reduce((n, room) =>
+    n + (built(room) && room.mode!=='idle' ? ROOMS[room.type].upkeep *
+      (room.mode==='overtime' ? 1.2 : 1) * (1-relicEffect(state,'upkeepDown',room.id)) : 0),
+    (state.sector.trade ? 1.2 : 0) + state.world.modules.filter((m)=>m.active).length*0.2);
+  return { tax, upkeep, net: tax - upkeep };
 }
 
 export function produce(state, dt, notify) {
   state.generation += dt;
   while (state.generation >= 60) {
     state.generation -= 60;
-    addSeeds(state, 1 + totalLevel(state.world, 'fungus'));
+    addSeeds(state, 1);
   }
-  if (state.ants.length >= 20 && !state.milestones.ants) {
-    state.milestones.ants = true;
-    notify('milestoneAnts');
+  state.economyClock += dt;
+  if (state.economyClock >= 0.5) {
+    const step = state.economyClock;
+    state.economyClock = 0;
+    const production = emptyStock();
+    const consumption = emptyStock();
+    const idle = [];
+    const counts = tierCounts(state);
+    processRooms(state, step, production, consumption, idle);
+    if (state.sector.trade) for(const key of ['resin','hops']) {
+      const roomType=key==='resin'?'resin':'hopfield';
+      production[key]=Math.min(6*tradeFactor(state),1.2*totalLevel(state.sector,roomType)*productionFactor(state));
+    }
+    consume(state, step, counts, consumption);
+    state.stats = { production, consumption, idle, ...income(state, counts) };
+    state.drops = Math.max(0, state.drops + state.stats.net * step / 60);
+    assignHomes(state);
   }
-  if (state.world.rooms.length >= 5 && !state.milestones.rooms) {
-    state.milestones.rooms = true;
-    notify('milestoneRooms');
+  if (state.era < 4 && state.ants.length >= ERAS[state.era + 1]) {
+    state.era++;
+    if (state.era===2) {
+      addGood(state,'tools',2);
+      notify('eraTools');
+    } else notify('eraUp',{n:state.era});
+  }
+  if (state.overflow) {
+    state.overflow = false;
+    state.overflowShown = true;
+    notify('overflow');
   }
 }
 
 export function offlineReward(state, seconds) {
-  const elapsed = Math.min(OFFLINE_CAP, Math.max(0, seconds));
-  if (elapsed < 60) return 0;
-  const before = state.seeds;
-  const workers = state.ants.filter((ant) => ant.role === 'worker').length;
-  addSeeds(state, Math.floor(elapsed * (1 + totalLevel(state.world, 'fungus') + workers) / 60));
-  const slots = Math.max(0, capacity(state.world) - state.ants.length - state.young.length);
-  const count = Math.min(slots, Math.floor(elapsed / eggInterval(state.world)));
-  for (let i = 0; i < count; i++) state.young.push({ age: Math.min(179, i * EGG_TIME) });
-  return state.seeds - before;
+  const minutes = Math.min(OFFLINE_CAP, Math.max(0, seconds)) / 60;
+  if (minutes < 1) return null;
+  const drops = Math.floor(Math.max(0, income(state).net) * minutes);
+  state.drops += drops;
+  addSeeds(state, Math.floor(minutes * (1 + totalLevel(state.world, 'mushroom') * 2)));
+  let resin = 0;
+  for (const key of ['resin', 'hops']) {
+    const level = totalLevel(state.sector, key === 'resin' ? 'resin' : 'hopfield');
+    const made = state.sector.stock[key] + Math.floor(minutes * level * 1.2 * productionFactor(state));
+    const moved = state.sector.trade ? Math.min(made, Math.floor(Math.floor(minutes * 3) * 2 * tradeFactor(state))) : 0;
+    const accepted = addGood(state, key, moved);
+    if (key === 'resin') resin = accepted;
+    state.sector.stock[key] = Math.min(300, made - moved);
+  }
+  for(const tier of [1,2,3]) {
+    if(satisfaction(state,tier)<0.6) continue;
+    const slots=capacityFor(state.world,tier)-state.ants.filter((a)=>a.tier===tier).length-state.young.filter((a)=>a.tier===tier).length;
+    const count=Math.min(slots,Math.floor(minutes*60/EGG_TIME));
+    for(let i=0;i<count;i++) state.young.push({tier,age:Math.min(179,minutes*60-(i+1)*EGG_TIME)});
+  }
+  return { n: drops, m: resin };
 }

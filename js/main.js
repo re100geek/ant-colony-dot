@@ -1,22 +1,26 @@
 import {
-  TILE, WIDTH, SURFACE, OPEN, DRAG_LIMIT, DIG_COST, SAVE_INTERVAL,
+  TILE, WIDTH, COLS2, ROWS2, GOODS, SURFACE, OPEN, DRAG_LIMIT, DIG_COST, SAVE_INTERVAL,
   index, inside, center, clamp,
 } from './config.js';
 import { createNavigator, updateAnts } from './ants.js';
 import { createUI } from './ui.js';
 import { clearSave, createGame, loadGame, saveGame } from './save.js';
-import { produce, spend, offlineReward } from './economy.js';
+import { produce, spend, addGood, offlineReward } from './economy.js';
 import { advanceDig, highlightFood, queueDig, rejectTile, takeChanges, updateSurface } from './world.js';
 import {
   constrain, createRenderer, paintTerrain, patchTerrain, render, resizeView, toWorld, weatherAt,
 } from './render.js';
 import { createAudio } from './audio.js';
+import { paveTile, updateConstruction } from './construction.js';
+import { updateJobs } from './jobs.js';
+import { updateSector, SECTOR_WIDTH } from './sector.js';
+import { remember, updateExpansion } from './expansion.js';
 
 const canvas = document.querySelector('#field');
 const stage = canvas.parentElement;
 const renderer = createRenderer(canvas);
 const audio = createAudio();
-const camera = { x: 0, y: 0, scale: 3, sizes: [2, 3, 4] };
+const camera = { x: 0, y: 0, scale: 3, sizes: [2, 3, 4], sector:false };
 const loaded = loadGame();
 let state = loaded.state;
 let navigate = createNavigator();
@@ -29,9 +33,30 @@ const pointers = new Map();
 let stroke = null;
 let pinch = null;
 let rightDrag = null;
+let hover = null;
 
 const persist = () => saveGame(state);
-const ui = createUI(() => state, { persist, home, reset, sound });
+const ui = createUI(() => state, { persist, home, reset, sound, emit:audio.emit,
+  inSector:()=>camera.sector,sector:toggleSector,focus,distance });
+
+function toggleSector() {
+  camera.sector=!camera.sector;
+  home();
+  if (camera.sector) ui.notify('sectorHint');
+}
+
+function distance(room) {
+  return Math.hypot(room.x*TILE-camera.x-canvas.width/camera.scale/2,room.y*TILE-camera.y-canvas.height/camera.scale/2);
+}
+
+function focus(room) {
+  if (!room) return;
+  camera.sector=false;
+  resize();
+  camera.x=(room.x+1.5)*TILE-canvas.width/camera.scale/2;
+  camera.y=(room.y+1)*TILE-canvas.height/camera.scale/2;
+  constrain(renderer,camera);
+}
 
 function resize() {
   resizeView(renderer, camera, stage.clientWidth, stage.clientHeight);
@@ -40,7 +65,7 @@ function resize() {
 function home() {
   camera.scale = camera.sizes[1];
   resize();
-  camera.x = WIDTH / 2 - canvas.width / (2 * camera.scale);
+  camera.x = (camera.sector ? SECTOR_WIDTH : WIDTH) / 2 - canvas.width / (2 * camera.scale);
   camera.y = SURFACE * 4 - canvas.height / camera.scale * 0.35;
   constrain(renderer, camera);
 }
@@ -52,6 +77,7 @@ function reset() {
   }
   const { language } = state.settings;
   state = createGame();
+  camera.sector=false;
   state.settings.language = language;
   navigate = createNavigator();
   audio.setEnabled(false);
@@ -76,7 +102,8 @@ function currentTile(point) {
   const position = toWorld(renderer, camera, point);
   const x = Math.floor(position.x / TILE);
   const y = Math.floor(position.y / TILE);
-  return inside(x, y) ? { x, y } : null;
+  const valid=camera.sector?x>=0&&x<COLS2&&y>=0&&y<ROWS2:inside(x,y);
+  return valid ? { x, y } : null;
 }
 
 function showReject(tile, reason) {
@@ -85,16 +112,18 @@ function showReject(tile, reason) {
 }
 
 function excavate({ x, y }) {
+  if (camera.sector) return;
   const tile = index(x, y);
   if (stroke.visited.has(tile)) return;
   stroke.visited.add(tile);
-  const result = queueDig(state.world, tile, state.seeds);
-  if (result === 'queued') {
-    spend(state, DIG_COST);
+  const paving=ui.selection()?.kind==='pave';
+  const result=paving?paveTile(state,tile):queueDig(state.world,tile,state.stock.seed);
+  if (result==='queued'||result==='paved') {
+    if (!paving) spend(state,DIG_COST);
     stroke.count++;
-  } else if (result) {
-    showReject(tile, result);
-  }
+    stroke.kind=paving?'pave':'dig';
+    stroke.tiles.push(tile);
+  } else if (result) showReject(tile,result);
 }
 
 function line(from, to) {
@@ -122,12 +151,13 @@ function tap(point) {
   const cell = currentTile(point);
   if (!cell) return;
   const tile = index(cell.x, cell.y);
-  if (cell.y === SURFACE - 1 && !ui.isBuilding() &&
+  if (!camera.sector && cell.y === SURFACE - 1 && !ui.isBuilding() &&
       highlightFood(state.world, tile, state.time)) {
     ui.notify('here');
     return;
   }
-  const result = ui.onTile(tile);
+  if(ui.selection()?.kind==='pave') {excavate(cell);return;}
+  const result = ui.onTile(tile,cell.x,cell.y);
   if (typeof result === 'string') showReject(tile, result);
   if (result === true) state.world.rejected = null;
   if (result || state.world.tiles[tile] === OPEN) return;
@@ -164,22 +194,25 @@ function pointerDown(event) {
   if (event.button !== 0 && event.button !== 2) return;
   canvas.setPointerCapture(event.pointerId);
   const point = pointOf(event);
+  hover=currentTile(point);
   if (event.button === 2) {
     rightDrag = { ...point, id: event.pointerId };
     return;
   }
   pointers.set(event.pointerId, point);
   if (pointers.size === 1) {
-    stroke = { point, tile: currentTile(point), visited: new Set(), count: 0, moved: false };
+    stroke = { point, tile: currentTile(point), visited: new Set(), count: 0, moved: false, tiles: [] };
   } else if (pointers.size === 2) {
     const { midpoint, distance } = pinchData();
     pinch = { distance, anchor: toWorld(renderer, camera, midpoint), scale: camera.scale };
+    if(stroke?.tiles.length) remember(state,stroke.kind,{tiles:stroke.tiles});
     stroke = null;
   }
 }
 
 function pointerMove(event) {
   const point = pointOf(event);
+  hover=currentTile(point);
   if (rightDrag?.id === event.pointerId) {
     const scale = camera.scale;
     pan((rightDrag.x - point.x) / scale, (rightDrag.y - point.y) / scale);
@@ -209,7 +242,10 @@ function pointerEnd(event) {
   if (!pointers.delete(event.pointerId)) return;
   if (!pointers.size && stroke && !stroke.moved && event.type === 'pointerup') tap(pointOf(event));
   if (pointers.size < 2) pinch = null;
-  if (!pointers.size) stroke = null;
+  if (!pointers.size && stroke) {
+    if(stroke.tiles.length) {remember(state,stroke.kind,{tiles:stroke.tiles});persist();}
+    stroke=null;
+  }
 }
 
 function bindInput() {
@@ -247,6 +283,10 @@ function simulate(dt) {
   advanceDig(state.world, dt, state.time, audio.emit);
   updateSurface(state.world, state.time);
   produce(state, dt, ui.notify);
+  updateConstruction(state,audio.emit,ui.notify);
+  updateSector(state,dt);
+  updateJobs(state,audio.emit,ui.notify,ui.autoPanel);
+  updateExpansion(state,ui.notify);
   patchTerrain(renderer, state.world, takeChanges(state.world));
 }
 
@@ -273,13 +313,15 @@ function frame(now) {
     saveGame(state, true);
   }
   const observing = now - lastInput > 22000 && !pointers.size && !rightDrag;
-  if (observing && !state.settings.paused && !ui.isBuilding()) observe(dt);
+  if (observing && !camera.sector && !state.settings.paused && !ui.isBuilding()) observe(dt);
   if (now >= lastUi) {
     ui.update(now, observing);
     audio.setRain(!document.hidden && !state.settings.paused && weatherAt(state.world.seed, state.time) === 'rain');
     lastUi = now + 90;
   }
-  render(renderer, state, camera, now / 1000);
+  const selection=ui.selection();
+  const preview=selection?.kind==='stamp' ? {...(hover??{x:15,y:13}),stamp:selection.stamp}:null;
+  render(renderer, state, camera, now / 1000, preview);
   requestAnimationFrame(frame);
 }
 
@@ -293,7 +335,7 @@ function onVisibility() {
   if (hiddenAt !== null) {
     const reward = offlineReward(state, (Date.now() - hiddenAt) / 1000);
     hiddenAt = null;
-    if (reward) ui.notify('offline', { n: reward }, 5000);
+    if (reward) ui.notify('offline', reward, 5000);
     persist();
   }
 }
@@ -312,9 +354,28 @@ addEventListener('pagehide', () => {
   if (hiddenAt === null) saveGame(state, true);
 });
 if (loaded.message) ui.notify(loaded.message, {}, 5000);
-if (loaded.reward) ui.notify('offline', { n: loaded.reward }, 5000);
+if (loaded.reward) ui.notify('offline', loaded.reward, 5000);
 persist();
 if (new URLSearchParams(location.search).get('debug') === '1') {
-  window.antColony = { snapshot: () => structuredClone(state), camera: () => ({ ...camera }) };
+  window.antColony = {
+    snapshot:()=>structuredClone(state),camera:()=>({...camera}),
+    give(good,n) {
+      if (!Number.isFinite(n)) return 0;
+      if (good==='drops') {state.drops=Math.max(0,state.drops+Math.trunc(n));return state.drops;}
+      return Object.hasOwn(GOODS,good)?addGood(state,good,n):0;
+    },
+    openPanel:(name)=>ui.open(name),
+    place(type,x,y) {
+      if(!Number.isInteger(x)||!Number.isInteger(y)||!inside(x,y))return {error:'needsSpace'};
+      return structuredClone(ui.place(type,x,y,true));
+    },
+    tick(seconds) {
+      if(!Number.isFinite(seconds)||seconds<=0)return state.time;
+      let remaining=Math.min(3600,seconds);
+      while(remaining>0.000001){const dt=Math.min(0.05,remaining);simulate(dt);remaining-=dt;}
+      ui.update(performance.now(),false);
+      return state.time;
+    },
+  };
 }
 requestAnimationFrame(frame);
