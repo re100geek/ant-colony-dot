@@ -402,3 +402,36 @@ button[data-switch][aria-pressed="true"]::after { left:20px; background:var(--ac
 }
 /* 통계 패널은 적자 자원을 먼저 */
 .stat-row[data-short="true"] { background:rgba(210,122,100,.10); }
+
+/* 가로 HUD: 2번째 줄이 잘리지 않도록 높이/행 고정 */
+@media (orientation:landscape) and (max-height:480px) {
+  .colony-hud { height:62px; grid-template-rows:30px 32px; width:min(62%,500px); }
+  .hud-resource, .hud-chip, #net { grid-template-rows:12px 19px; }
+  .hud-label { font-size:11px; line-height:12px; }
+  .hud-value, .hud-resource b, #net .hud-value { font:17px/19px GalmuriMono11,monospace; }
+  .home { top:66px; }
+  .quest { top:66px; }
+  .sidebar { top:70px; }
+}
+
+/* 가로 HUD 최종 오버라이드(우선순위 고정) */
+@media (orientation:landscape) and (max-height:480px) {
+  #colony-hud { height:66px !important; grid-template-rows:32px 34px !important; width:min(62%,510px); }
+  #colony-hud > div { padding-block:1px; }
+  #colony-hud .hud-resource, #colony-hud .hud-chip, #colony-hud #net { grid-template-rows:13px 20px; align-content:center; }
+  #colony-hud #hud-nav button::after { inset:0; }
+  #colony-hud #hud-nav button { height:26px; min-height:26px; }
+}
+
+@media (orientation:landscape) and (max-height:480px) {
+  #colony-hud { clip-path:none !important; height:72px !important; grid-template-rows:34px 36px !important; }
+  #colony-hud .hud-resource, #colony-hud .hud-chip, #colony-hud #net { grid-template-rows:14px 20px; }
+  #colony-hud .hud-value, #colony-hud .hud-resource b, #colony-hud #net .hud-value { font:16px/20px GalmuriMono11,monospace; }
+  #colony-hud .hud-label { font-size:11px; line-height:14px; }
+}
+
+@media (orientation:landscape) and (max-height:480px) {
+  #colony-hud { height:80px !important; grid-template-rows:36px 40px !important; }
+  #colony-hud .hud-resource, #colony-hud .hud-chip, #colony-hud #net { grid-template-rows:14px 24px; align-items:end; }
+  #colony-hud .hud-value, #colony-hud .hud-resource b, #colony-hud #net .hud-value { font:17px/24px GalmuriMono11,monospace; }
+}
