@@ -1,3 +1,5 @@
+import { float } from './feedback.js';
+import { strikeRaid, separation, raidTargets } from './raid.js';
 import {
   SIZE, OPEN, SURFACE, STEP, PAVED_BOOST, STRIDE, OCCUPANCY, HATCH_TIME, GROW_TIME, index, row, column, nightAt,
 } from './config.js';
@@ -68,8 +70,10 @@ function onRoute(state, ant, target, mode, context) {
   }
   if (state.time < ant.retryAt) return false;
   const distance = context.navigate(state.world, target);
-  const next = adjacent(ant.tile).find((id) =>
-    distance[id] >= 0 && distance[id] < distance[ant.tile] && context.counts[id] < OCCUPANCY);
+  const choices=adjacent(ant.tile).filter((id)=>distance[id]>=0&&distance[id]<distance[ant.tile]&&context.counts[id]<OCCUPANCY);
+  const food=state.world.pheromone.food;
+  const next=(ant.tier===1&&state.world.trails.food&&['SEEK_FOOD','CARRY','RETURN'].includes(mode))?
+    choices.sort((a,b)=>(distance[a]-0.6*food[a]/15)-(distance[b]-0.6*food[b]/15))[0]:choices[0];
   if (next === undefined) {
     if (distance[ant.tile] < 0) {
       ant.retries++;
@@ -135,7 +139,9 @@ function forage(state, ant, context) {
     if (target === null) return false;
     const mode = row(ant.tile) < SURFACE ? 'CARRY' : 'RETURN';
     if (onRoute(state, ant, target, mode, context)) {
-      addSeeds(state, ant.cargo.value);
+      const supplies=addSeeds(state,ant.cargo.value);
+      if(supplies>0)float(state,target,'+'+supplies,'income');
+      if (ant.cargo.kind === 'nectar') addGood(state,'nectar',1);
       if (ant.cargo.kind === 'leaf') addGood(state, 'wood', 1);
       if (++state.deliveries % 3 === 0) addGood(state, 'timber', 1);
       const room = world.rooms.find((item) => roomSpot(item) === target);
@@ -216,13 +222,34 @@ function wander(state, ant, context) {
 }
 
 function defend(state, ant, context) {
-  const event = state.world.emergency;
-  if (!event || ant.tier !== 2) return false;
-  if (event.kind === 'mold' && !event.squad?.includes(ant.id)) return false;
-  if (onRoute(state, ant, event.tile, 'GUARD', context) && event.kind === 'raid') {
-    event.health -= context.dt;
+  const event=state.world.emergency;
+  if(!event||ant.tier!==2)return false;
+  if(event.kind==='mold') {
+    if(!event.squad?.includes(ant.id))return false;
+    onRoute(state,ant,event.tile,'GUARD',context);return true;
+  }
+  const raid=state.world.raid;
+  if(!raid||raid.hp<=0||(raid.assigned.length&&!raid.assigned.includes(ant.id)))return false;
+  if(separation(ant.tile,raid.tile)<=1) {
+    ant.state='ATTACK';
+    const dx=column(raid.tile)-column(ant.tile);
+    if(dx)ant.facing=Math.sign(dx);
+    strikeRaid(state,ant,context.emit);
+  } else {
+    const target=closest(state.world,ant.tile,raidTargets(state.world,raid.tile),context.navigate,context.counts);
+    if(target!==null)onRoute(state,ant,target,'GUARD',context);
   }
   return true;
+}
+
+function patrol(state,ant,context) {
+  const {world}=state;
+  if(ant.tier!==2||!world.trails.guard||world.emergency)return false;
+  if(!context.patrol) context.patrol=Array.from(world.pheromone.guard.entries()).filter(([,n])=>n>0)
+    .sort((a,b)=>b[1]-a[1]).slice(0,8).map(([tile])=>tile);
+  const target=context.patrol[(ant.id+Math.floor(state.time/4))%context.patrol.length];
+  if(target===undefined||context.navigate(world,target)[ant.tile]<0)return false;
+  onRoute(state,ant,target,'PATROL',context);return true;
 }
 
 function build(state, ant, context) {
@@ -290,8 +317,9 @@ function grow(state, dt, counts, emit) {
 const roomTilesFor = (room) => [room.y,room.y+1].flatMap((y)=>[0,1,2].map((x)=>index(room.x+x,y)));
 
 export function updateAnts(state, dt, navigate, emit) {
+  const population=state.world.raid?.support.length?[...state.ants,...state.world.raid.support]:state.ants;
   const counts = new Uint16Array(SIZE);
-  for (const ant of state.ants) {
+  for (const ant of population) {
     counts[ant.tile]++;
     if (ant.next !== null) counts[ant.next]++;
   }
@@ -301,11 +329,13 @@ export function updateAnts(state, dt, navigate, emit) {
   const carriers = state.ants.filter((a)=>a.supply);
   const candidates = building ? state.ants.filter((a)=>a.tier===1 && !a.cargo && !a.supply) : [];
   context.builders = new Set([...carriers,...candidates.slice(0,Math.max(0,2-carriers.length))].map((a)=>a.id));
-  for (const ant of state.ants) {
+  for (const ant of population) {
     if (advanceMotion(state, ant, dt, context) || state.time < ant.decisionAt) continue;
+    if (ant.stunUntil>state.time) {ant.state='STUN';continue;}
     if (ant.injuredUntil > state.time) { ant.state='REST'; continue; }
     if (build(state,ant,context) || defend(state,ant,context)) continue;
-    if (!context.diggers.has(ant.id) && ant.tier!==2 &&
+    if (patrol(state,ant,context)) continue;
+    if (!context.diggers.has(ant.id) && ant.tier!==2 && (state.season!=='winter'||ant.cargo) &&
         (ant.cargo || !nightAt(state.time) || !state.world.rooms.some((r)=>r.type==='rest' && built(r))) &&
         forage(state,ant,context)) continue;
     if (dig(state, ant, context) || rest(state, ant, context)) continue;

@@ -1,3 +1,4 @@
+import { float, feedbackText } from './feedback.js';
 import { OPEN, ROOMS, SIZE, row, SURFACE } from './config.js';
 import { planRoom, addRoom, burst, roomSpot, markTile, roomTiles } from './world.js';
 import { addGood, canPay, pay } from './economy.js';
@@ -19,6 +20,7 @@ export function placeRoom(state, type, tile) {
   }
   if (pay(state, info.cost)) {
     room.state = 'built';
+    float(state,roomSpot(room),feedbackText(state,'fxBuilt'),'work');
     burst(state.world, roomSpot(room), state.time, 'dust');
   } else {
     room.state = 'blueprint';
@@ -67,8 +69,12 @@ export function updateConstruction(state, emit, notify) {
     }
     if (state.time - room.buildAt < 2) continue;
     room.state = 'built';
+    room.flashUntil = state.time + 0.22;
+    state.history.blueprint=true;
+    float(state,roomSpot(room),feedbackText(state,'fxBuilt'),'work');
+    emit('build');
     for (const tile of roomTiles(room.x, room.y)) markTile(state.world, tile);
-    notify('constructionDone', { room: room.type });
+    notify('constructionDone', { room: room.type, tile:roomSpot(room) });
   }
 }
 

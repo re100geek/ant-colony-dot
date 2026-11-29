@@ -1,6 +1,9 @@
+import { advanceFeedback, vibrate } from './feedback.js';
+import { rally } from './raid.js';
+import { updateEcology, jawSpeed, uncover, deepAt, deepAction, paintTrail, showers } from './ecology.js';
 import {
   TILE, WIDTH, COLS2, ROWS2, GOODS, SURFACE, OPEN, DRAG_LIMIT, DIG_COST, SAVE_INTERVAL,
-  index, inside, center, clamp,
+  index, inside, center, column, row, clamp,
 } from './config.js';
 import { createNavigator, updateAnts } from './ants.js';
 import { createUI } from './ui.js';
@@ -12,9 +15,10 @@ import {
 } from './render.js';
 import { createAudio } from './audio.js';
 import { paveTile, updateConstruction } from './construction.js';
-import { updateJobs } from './jobs.js';
+import { updateJobs, resumePaper, setPaperAuto } from './jobs.js';
 import { updateSector, SECTOR_WIDTH } from './sector.js';
 import { remember, updateExpansion } from './expansion.js';
+import { ripple, confirmStroke } from './feedback.js';
 
 const canvas = document.querySelector('#field');
 const stage = canvas.parentElement;
@@ -36,7 +40,9 @@ let rightDrag = null;
 let hover = null;
 
 const persist = () => saveGame(state);
-const ui = createUI(() => state, { persist, home, reset, sound, emit:audio.emit,
+function cue(name) {audio.emit(name);vibrate(state,name);}
+function focusTile(tile) {focus({x:column(tile)-1,y:row(tile)-0.5});}
+const ui = createUI(() => state, { persist, home, reset, sound, emit:cue,focusTile,paperAuto:configurePaper,
   inSector:()=>camera.sector,sector:toggleSector,focus,distance });
 
 function toggleSector() {
@@ -59,11 +65,13 @@ function focus(room) {
 }
 
 function resize() {
-  resizeView(renderer, camera, stage.clientWidth, stage.clientHeight);
+  camera.wide=matchMedia('(orientation:landscape) and (max-height:480px)').matches;
+  resizeView(renderer,camera,stage.clientWidth,stage.clientHeight);
 }
 
 function home() {
-  camera.scale = camera.sizes[1];
+  const wide = innerWidth > innerHeight && innerHeight < 470;
+  camera.scale = camera.sizes[wide ? 0 : 1];
   resize();
   camera.x = (camera.sector ? SECTOR_WIDTH : WIDTH) / 2 - canvas.width / (2 * camera.scale);
   camera.y = SURFACE * 4 - canvas.height / camera.scale * 0.35;
@@ -116,7 +124,14 @@ function excavate({ x, y }) {
   const tile = index(x, y);
   if (stroke.visited.has(tile)) return;
   stroke.visited.add(tile);
-  const paving=ui.selection()?.kind==='pave';
+  const tool=ui.selection();
+  if(tool?.kind==='trail') {
+    if(paintTrail(state.world,tile,tool.brush)){stroke.count++;stroke.trailTiles.push(tile);}
+    return;
+  }
+  if(deepAt(state.world,tile)?.kind==='water'){showReject(tile,'needDrain');return;}
+  if(y>=26&&state.genes.glow<3&&state.world.tiles[tile]!==OPEN){showReject(tile,'deepLocked');return;}
+  const paving=tool?.kind==='pave';
   const result=paving?paveTile(state,tile):queueDig(state.world,tile,state.stock.seed);
   if (result==='queued'||result==='paved') {
     if (!paving) spend(state,DIG_COST);
@@ -134,7 +149,7 @@ function line(from, to) {
   const stepY = Math.sign(to.y - y);
   let sx = 0;
   let sy = 0;
-  while (stroke.count < DRAG_LIMIT) {
+  while (stroke.count < (ui.selection()?.kind==='trail'?300:DRAG_LIMIT)) {
     excavate({ x, y });
     if (sx === dx && sy === dy) break;
     if (sy === dy || (sx < dx && (sx + 0.5) * dy <= (sy + 0.5) * dx)) {
@@ -151,12 +166,15 @@ function tap(point) {
   const cell = currentTile(point);
   if (!cell) return;
   const tile = index(cell.x, cell.y);
+  ripple(state, tile);
+  if(!camera.sector&&!ui.isBuilding()&&state.world.raid?.tile===tile){ui.notify(rally(state));return;}
   if (!camera.sector && cell.y === SURFACE - 1 && !ui.isBuilding() &&
       highlightFood(state.world, tile, state.time)) {
     ui.notify('here');
     return;
   }
-  if(ui.selection()?.kind==='pave') {excavate(cell);return;}
+  if(['pave','trail'].includes(ui.selection()?.kind)) {excavate(cell);return;}
+  if(!camera.sector&&!ui.isBuilding()&&deepAction(state,tile,ui.notify,cue)){persist();return;}
   const result = ui.onTile(tile,cell.x,cell.y);
   if (typeof result === 'string') showReject(tile, result);
   if (result === true) state.world.rejected = null;
@@ -201,7 +219,7 @@ function pointerDown(event) {
   }
   pointers.set(event.pointerId, point);
   if (pointers.size === 1) {
-    stroke = { point, tile: currentTile(point), visited: new Set(), count: 0, moved: false, tiles: [] };
+    stroke = { point, tile: currentTile(point), visited: new Set(), count: 0, moved: false, tiles: [], trailTiles: [] };
   } else if (pointers.size === 2) {
     const { midpoint, distance } = pinchData();
     pinch = { distance, anchor: toWorld(renderer, camera, midpoint), scale: camera.scale };
@@ -243,7 +261,8 @@ function pointerEnd(event) {
   if (!pointers.size && stroke && !stroke.moved && event.type === 'pointerup') tap(pointOf(event));
   if (pointers.size < 2) pinch = null;
   if (!pointers.size && stroke) {
-    if(stroke.tiles.length) {remember(state,stroke.kind,{tiles:stroke.tiles});persist();}
+    if(stroke.tiles.length) {remember(state,stroke.kind,{tiles:stroke.tiles});confirmStroke(state,stroke.tiles);persist();}
+    if(stroke.trailTiles.length)persist();
     stroke=null;
   }
 }
@@ -279,14 +298,16 @@ function bindInput() {
 
 function simulate(dt) {
   state.time += dt;
-  updateAnts(state, dt, navigate, audio.emit);
-  advanceDig(state.world, dt, state.time, audio.emit);
+  updateAnts(state, dt, navigate, cue);
+  const dug=advanceDig(state.world,dt,state.time,cue,jawSpeed(state.genes.jaw));
+  if(dug!==undefined)uncover(state,dug,ui.notify);
   updateSurface(state.world, state.time);
   produce(state, dt, ui.notify);
-  updateConstruction(state,audio.emit,ui.notify);
+  updateConstruction(state,cue,ui.notify);
   updateSector(state,dt);
-  updateJobs(state,audio.emit,ui.notify,ui.autoPanel);
+  updateJobs(state,cue,ui.notify,ui.autoPanel);
   updateExpansion(state,ui.notify);
+  updateEcology(state,ui.notify,cue);
   patchTerrain(renderer, state.world, takeChanges(state.world));
 }
 
@@ -303,6 +324,7 @@ function frame(now) {
   // 첫 프레임의 rAF 타임스탬프가 performance.now()보다 살짝 앞설 수 있어 음수를 막는다
   const dt = Math.max(0, Math.min(0.05, (now - lastFrame) / 1000));
   lastFrame = now;
+  advanceFeedback(state,dt);
   if (!state.settings.paused && !document.hidden) {
     const speed = state.settings.speed;
     for (let tick = 0; tick < speed; tick++) simulate(dt);
@@ -316,13 +338,23 @@ function frame(now) {
   if (observing && !camera.sector && !state.settings.paused && !ui.isBuilding()) observe(dt);
   if (now >= lastUi) {
     ui.update(now, observing);
-    audio.setRain(!document.hidden && !state.settings.paused && weatherAt(state.world.seed, state.time) === 'rain');
+    audio.setRain(!document.hidden && !state.settings.paused && showers(state.time));
     lastUi = now + 90;
   }
   const selection=ui.selection();
-  const preview=selection?.kind==='stamp' ? {...(hover??{x:15,y:13}),stamp:selection.stamp}:null;
+  const preview={ mode:selection,cell:hover??(selection?{x:15,y:13}:null),stroke:stroke?.trailTiles.length?stroke.trailTiles:stroke?.tiles,
+    stamp:selection?.kind==='stamp'?selection.stamp:null };
   render(renderer, state, camera, now / 1000, preview);
+  ui.animate(now);
   requestAnimationFrame(frame);
+}
+
+function paperServices() {
+  return {emit:cue,notify:ui.notify,openPanel:ui.autoPanel};
+}
+function configurePaper(mode) {
+  setPaperAuto(state,mode,paperServices());
+  persist();
 }
 
 function onVisibility() {
@@ -333,9 +365,11 @@ function onVisibility() {
     return;
   }
   if (hiddenAt !== null) {
-    const reward = offlineReward(state, (Date.now() - hiddenAt) / 1000);
+    const away=Math.max(0,(Date.now()-hiddenAt)/1000);
+    const reward=offlineReward(state,away);
     hiddenAt = null;
     if (reward) ui.notify('offline', reward, 5000);
+    resumePaper(state,away,paperServices());
     persist();
   }
 }
@@ -355,12 +389,14 @@ addEventListener('pagehide', () => {
 });
 if (loaded.message) ui.notify(loaded.message, {}, 5000);
 if (loaded.reward) ui.notify('offline', loaded.reward, 5000);
+if(loaded.away)resumePaper(state,loaded.away,paperServices());
 persist();
 if (new URLSearchParams(location.search).get('debug') === '1') {
   window.antColony = {
     snapshot:()=>structuredClone(state),camera:()=>({...camera}),
     give(good,n) {
       if (!Number.isFinite(n)) return 0;
+      if(good==='dna'){state.dna=Math.max(0,state.dna+Math.trunc(n));return state.dna;}
       if (good==='drops') {state.drops=Math.max(0,state.drops+Math.trunc(n));return state.drops;}
       return Object.hasOwn(GOODS,good)?addGood(state,good,n):0;
     },
@@ -372,7 +408,7 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
     tick(seconds) {
       if(!Number.isFinite(seconds)||seconds<=0)return state.time;
       let remaining=Math.min(3600,seconds);
-      while(remaining>0.000001){const dt=Math.min(0.05,remaining);simulate(dt);remaining-=dt;}
+      while(remaining>0.000001){const dt=Math.min(0.05,remaining);simulate(dt);advanceFeedback(state,dt);remaining-=dt;}
       ui.update(performance.now(),false);
       return state.time;
     },

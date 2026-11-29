@@ -1,3 +1,4 @@
+import { badge, float, feedbackText } from './feedback.js';
 import { GOODS, ROOMS, OPEN, SIZE, column, row, clamp } from './config.js';
 import { adjacent, roomTiles, roomAt, planRoom, removeRoom, addRoom, markTile, burst, noise } from './world.js';
 import { addGood, pay, built, promote } from './economy.js';
@@ -97,6 +98,7 @@ function sellSurplus(state, notify) {
     total += reward;
     sale ??= { good:key,n:quantity };
   }
+  if(sale){badge(state,'post');if(total>=1)float(state,null,'+'+Math.floor(total),'income');}
   post.rate = total * 6;
   post.credit += total;
   const payout = Math.floor(post.credit);
@@ -170,6 +172,7 @@ export function captureStamp(state,tile) {
   const id=Math.max(0,...state.stamps.map((s)=>s.id))+1;
   if (state.stamps.length===3) state.stamps.shift();
   state.stamps.push({id,w:6,h:4,cells});
+  badge(state,'stamps');
   return 'stampSaved';
 }
 export function applyStamp(state,stamp,tile) {
@@ -201,6 +204,8 @@ export function finishAll(state) {
   for (const room of state.world.rooms.filter(blueprint)) {
     if (fillBlueprint(state,room)!=='materialsReady') {m++; continue;}
     room.state='built';
+    state.history.blueprint=true;
+    float(state,room.id,feedbackText(state,'fxBuilt'),'work');
     burst(state.world,room.id,state.time,'dust');
     n++;
   }
@@ -286,11 +291,13 @@ export function completeQuest(state,room,notify,emit) {
   const quest=state.quest;
   if (!quest || room?.id!==quest.target || state.time>=quest.until) return;
   state.drops+=quest.reward;
+  state.dna++;
   if (noise(state.world.seed,quest.serial,831)<0.3) winRelic(state,quest.serial%2 ? 'antenna':'dancer');
   if (quest.kind==='snapshot') {
     state.snapshots.push({id:quest.serial,roomId:room.id,roomType:room.type,level:room.level,time:state.time});
     state.snapshots=state.snapshots.slice(-6);
     state.flashUntil=state.time+0.09;
+    badge(state,'album');
     emit('hatch');
   }
   notify(quest.kind==='snapshot'?'photoDone':'findDone',{n:quest.reward});
@@ -311,5 +318,5 @@ export function updateExpansion(state,notify) {
   state.quest={kind:serial%2?'find':'snapshot',target:room.id,until:state.time+120,
     reward:8+Math.floor(noise(state.world.seed,serial,832)*9),serial};
   state.questNextAt=state.time+60+noise(state.world.seed,serial,833)*50;
-  if (!state.world.emergency && !state.paper.open) notify(state.quest.kind==='find'?'questFind':'questPhoto',{room:room.type});
+  if (!state.world.emergency && !state.paper.open) notify(state.quest.kind==='find'?'questFind':'questPhoto',{room:room.type,tile:room.id});
 }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#211b19">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <title>Ant Colony Dot</title>
@@ -21,35 +21,44 @@
 
     <section class="field" aria-labelledby="scene-label">
       <canvas id="field" tabindex="0" aria-label="Colony cross-section"></canvas>
-      <div id="colony-hud" class="colony-hud">
+      <div id="colony-hud" class="colony-hud px-cut">
         <div><b id="era"></b><button id="net"></button><span id="materials"></span></div>
         <div><span id="inhabitants"></span><nav id="hud-nav"><button data-panel="stats"></button><button data-panel="paper"></button><button data-panel="expedition"></button><button data-panel="sector"></button></nav></div>
       </div>
       <div class="field-label" id="scene-label">
-        <span id="weather"></span><span class="divider" aria-hidden="true"></span><span id="clock"></span>
+        <span id="season"></span><span class="divider" aria-hidden="true"></span><span id="weather"></span><span id="clock"></span>
       </div>
       <button id="home" class="home" data-text="home"></button>
+      <span id="winter-stock" hidden></span>
+      <nav class="sidebar" aria-label="Quick panels">
+        <button data-quick="paper"></button><button data-quick="post"></button><button data-quick="album"></button>
+        <button data-quick="stamps"></button><button data-quick="stats"></button>
+      </nav>
       <button id="quest" class="quest" data-text="quest" hidden></button>
       <section id="emergency" class="emergency" role="status" hidden></section>
       <div id="outpost" class="outpost" hidden></div>
       <div id="flash" aria-hidden="true" hidden></div>
+      <aside id="event-feed" class="event-feed px px-cut" role="status" hidden></aside>
       <p id="toast" role="status" aria-live="polite" hidden></p>
 
-      <section id="sheet" class="sheet" aria-labelledby="sheet-title" hidden>
+      <section id="sheet" class="sheet px px-cut" aria-labelledby="sheet-title" hidden>
         <div class="sheet-heading"><h2 id="sheet-title"></h2><button id="close-sheet" data-text="close"></button></div>
         <div id="sheet-content"></div>
+        <div class="rivets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       </section>
     </section>
 
-    <footer class="console">
-      <nav class="controls" aria-label="Game controls">
-        <button id="undo" data-text="undo"></button>
-        <button id="build" data-text="build" aria-expanded="false" aria-controls="sheet"></button>
+    <footer class="console px px-cut">
+      <nav class="controls" aria-label="Quick controls">
         <div class="speeds" aria-label="Speed">
           <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button>
         </div>
-        <button id="pause"></button>
-        <button id="sound"></button>
+        <button id="pause"></button><button id="sound"></button><button id="undo" data-text="undo"></button>
+      </nav>
+      <nav class="dock" aria-label="Colony tabs">
+        <button id="build" data-text="build" aria-expanded="false" aria-controls="sheet"></button>
+        <button id="manage" data-text="manage" aria-expanded="false" aria-controls="sheet"></button>
+        <button id="tools-menu" data-text="toolsMenu" aria-expanded="false" aria-controls="sheet"></button>
       </nav>
     </footer>
   </main>

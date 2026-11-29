@@ -1,3 +1,4 @@
+import { yearAt } from './ecology.js';
 import { GOODS, ROOMS, TIERS, clamp } from './config.js';
 import { satisfaction, operation, upgradeCost, nextTier } from './economy.js';
 import { RELICS, NEIGHBORS, synergy, dipAction, equipRelic, siloTarget } from './expansion.js';
@@ -11,16 +12,36 @@ export function el(tag, value, css) {
   if (css) node.className=css;
   return node;
 }
-export function icon(key,w=20,h=16,scale=2) {
+export function icon(key,w=20,h=16,scale=2,dark=false) {
   const c=el('canvas'); c.width=w;c.height=h;c.setAttribute('aria-hidden','true');
   const ctx=c.getContext('2d');
   ctx.imageSmoothingEnabled=false;
-  const img=sprite(key);
-  drawSprite(ctx,key,(w-img.width*scale)/2,(h-img.height*scale)/2,false,scale);
+  const img=sprite(key,false,dark);
+  drawSprite(ctx,key,(w-img.width*scale)/2,(h-img.height*scale)/2,false,scale,dark);
   return c;
 }
+const buttonIcons={stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector',post:'uiTrade',
+  stamps:'uiBuild',relics:'uiAward',album:'uiPaper',research:'uiResearch',timeline:'uiTimeline',achievements:'uiAward',
+  trail:'uiTrail','reel-play':'uiPlay',close:'uiClose'};
+export function decorateButton(node,art,text,compact=false,dark=false) {
+  if(!node.querySelector('.button-label')) {
+    const label=el('span',undefined,'button-label');
+    node.replaceChildren(icon(art,compact?28:20,compact?28:20,2,dark),label);
+    node.dataset.art=art;
+  } else if(node.dataset.art!==art) {
+    node.firstElementChild.replaceWith(icon(art,20,20,2,dark));
+    node.dataset.art=art;
+  }
+  const label=node.querySelector('.button-label');
+  if(label.textContent!==text)label.textContent=text;
+  node.setAttribute('aria-label',text);
+  if(compact)node.classList.add('icon-only');
+  return node;
+}
 export function button(text, callback, key) {
-  const node=el('button',text);
+  const type=key?.startsWith('build-')?key.slice(6):null;
+  const art=Object.hasOwn(ROOMS,type)?type+'Mark':buttonIcons[key]??'uiAction';
+  const node=decorateButton(el('button'),art,text);
   if (key) node.dataset.action=key;
   node.addEventListener('click',callback);
   return node;
@@ -45,7 +66,8 @@ function statRow(api,key) {
   const name=c>p+0.001?button(good(key),()=>open('shortage',key),'shortage-'+key):el('span',good(key));
   const bars=bundle('bars');
   bars.append(fillProgress(p,Math.max(p,c,1)),fillProgress(c,Math.max(p,c,1),'use'));
-  row.append(icon(key),name,el('span',s.stock[key]),bars,el('small','+'+fmt(p)+' / −'+fmt(c)+(c>p+0.001?' !':''),c>p+0.001?'warn':''));
+  if(c>p+0.001)name.append(el('small',' !','warn'));
+  row.append(icon(key),name,el('span',s.stock[key]),bars,el('small','+'+fmt(p)+' / −'+fmt(c),c>p+0.001?'warn':''));
   const recipe=producers(s,key).find(([,r])=>inputs(r.recipe).length);
   if (recipe) {
     const [type,info]=recipe;
@@ -62,7 +84,7 @@ export function statsPanel(api) {
   const rooms=s.world.rooms;
   const synergies=rooms.filter((r)=>!blueprint(r)).map((r)=>synergy(s.world,r).speed);
   const percent=Math.round(100*synergies.reduce((a,b)=>a+b,0)/Math.max(1,synergies.length));
-  content.append(block(t('drops')+' '+signed(stats.net)+t('perMinute')+' · '+t('tax')+' +'+fmt(stats.tax)+' · '+
+  content.append(block(t('yearLabel',{n:yearAt(s.time)})+' · '+t('drops')+' '+signed(stats.net)+t('perMinute')+' · '+t('tax')+' +'+fmt(stats.tax)+' · '+
     t('upkeep')+' −'+fmt(stats.upkeep)+' · '+t('paved',{n:s.world.pavedCount})),
     block(t('siloSummary',{n:s.world.modules.length,m:active*100})+' · '+t('synergy')+' +'+percent+'%'),
     block(t('modeSummary',{n:rooms.filter((r)=>r.mode==='idle').length,m:rooms.filter((r)=>r.mode==='overtime').length})));
@@ -128,12 +150,33 @@ export function diplomacyPanel(api) {
   }
 }
 
+function paperModeControls({s,t,actions,redo}) {
+  const modes=el('div',undefined,'paper-modes');
+  modes.setAttribute('role','group');
+  modes.setAttribute('aria-label',t('paperAutoSetting'));
+  for(const [mode,key] of [['off','paperModeOff'],['plain','paperModePlain'],['edit','paperModeEdit']]) {
+    const pick=button(t(key),()=>{
+      actions.paperAuto(mode);
+      redo();
+    },'paper-auto-'+mode);
+    pick.setAttribute('aria-pressed',String(s.paper.auto===mode));
+    const cell=el('div',undefined,'paper-mode');
+    const detail=el('small',t(key+'Help',{n:paperPrice(s)}));
+    detail.id='paper-help-'+mode;
+    pick.setAttribute('aria-describedby',detail.id);
+    cell.append(pick,detail);
+    modes.append(cell);
+  }
+  return modes;
+}
 export function paperPanel(api) {
   const {s,t,content,act,good,close}=api;
-  content.append(icon('paperIcon',36,26,2));
-  if (!s.paper.open) {content.append(block(t('noIssue')));return;}
+  content.append(paperModeControls(api),icon('paperIcon',36,26,2),block(t('yearLabel',{n:yearAt(s.time)})));
+  if (!s.paper.issue) {content.append(block(t('noIssue')));return;}
+  if (!s.paper.open)content.append(block(t(s.paper.buff==='edited'?'paperPublishedEdit':'paperPublishedPlain')));
   for (const a of s.paper.articles) content.append(block(t(a.key,{good:good(a.good),n:a.ants,m:a.rooms,era:t('era'+(a.era??s.era))})));
   content.append(block(t('trust',{n:s.paper.trust})));
+  if (!s.paper.open)return;
   for (const [mode,key] of [['plain','paperPublish'],['edited','paperEdit']]) {
     content.append(button(t(key)+(mode==='edited'?' · '+paperPrice(s):''),()=>{
       const result=publishPaper(s,mode);

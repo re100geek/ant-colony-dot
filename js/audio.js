@@ -1,5 +1,7 @@
 const volume = 0.25;
-const repeatDelay = 0.06;
+const repeatDelay = 0.08;
+const chips={build:[330,495],upgrade:[262,392,523],alert:[370,220],combat:[210,132],paper:[510,440,510],coin:[650,890]};
+
 
 export function createAudio() {
   let context;
@@ -70,9 +72,10 @@ export function createAudio() {
     source.onended = () => gain.disconnect();
   }
 
-  function tone(frequency, at, duration, amplitude) {
+  function tone(frequency, at, duration, amplitude, type='triangle') {
     const oscillator = context.createOscillator();
     oscillator.frequency.value = frequency;
+    oscillator.type=type;
     envelope(oscillator, at, duration, amplitude);
     oscillator.start(at);
     oscillator.stop(at + duration);
@@ -90,10 +93,14 @@ export function createAudio() {
       filter.type = 'lowpass';
       filter.frequency.value = 440;
       source.connect(filter);
-      envelope(filter, at, 0.15, 0.18);
+      envelope(filter, at, 0.040, 0.18);
       source.onended = () => filter.onended();
       source.start(at);
-      source.stop(at + 0.15);
+      source.stop(at + 0.040);
+    }
+    if(chips[name]) {
+      const wave=['alert','combat'].includes(name)?'square':'triangle';
+      chips[name].forEach((f,i)=>tone(f,at+i*0.011,0.010,0.09,wave));
     }
     if (name === 'step') tone(135, at, 0.025, 0.014);
     if (name === 'hatch') tone(495, at, 0.13, 0.085);

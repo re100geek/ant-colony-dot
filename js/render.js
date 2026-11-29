@@ -1,3 +1,6 @@
+import { drawFloaters, drawPings, drawRipples, drawConfirm } from './feedback-render.js';
+import { drawGuides, guideBox } from './guides.js';
+import { nightShade, showers } from './ecology.js';
 import { PADS, SECTOR_WIDTH, SECTOR_HEIGHT } from './sector.js';
 import { blueprint, missing } from './construction.js';
 import { synergy } from './expansion.js';
@@ -115,27 +118,31 @@ export function createRenderer(canvas) {
     skyFill: tilePattern(ctx, 'sky'),
     rockFill: tilePattern(ctx, 'stone'),
     mossFill: tilePattern(ctx, 'mossTile'),
+    soils:bands.map(([,name])=>tilePattern(ctx,name)),
   };
 }
 
-function fillSurroundings(renderer, camera, scale) {
-  const { ctx, canvas } = renderer;
-  const vx = camera.x;
-  const vy = camera.y;
-  const vw = canvas.width / scale;
-  const vh = canvas.height / scale;
-  const sky = renderer.skyFill;
-  const rock = renderer.rockFill;
-  if (vy < 0) {
-    ctx.fillStyle = sky;
-    ctx.fillRect(vx - 8, vy - 8, vw + 16, -vy + 8);
+function fillSurroundings(renderer,camera,scale) {
+  const {ctx,canvas}=renderer;
+  const vx=Math.round(camera.x),vy=Math.round(camera.y);
+  const width=canvas.width/scale,height=canvas.height/scale;
+  if(camera.wide) {
+    ctx.fillStyle=renderer.skyFill;ctx.fillRect(vx,vy,width,height);
+    const levels=[SURFACE,15,23,30];
+    for(let i=0;i<levels.length;i++) {
+      const y=levels[i]*TILE;
+      ctx.fillStyle=renderer.soils[i];
+      ctx.fillRect(vx,y,width,(levels[i+1]??Math.max(ROWS,Math.ceil((vy+height)/TILE)))*TILE-y);
+    }
+    return;
   }
-  if (vy + vh > HEIGHT) {
-    ctx.fillStyle = rock;
-    ctx.fillRect(vx - 8, HEIGHT, vw + 16, vy + vh - HEIGHT + 8);
+  if(vy<0) {
+    ctx.fillStyle=renderer.skyFill;ctx.fillRect(vx,vy,width,-vy);
+  }
+  if(vy+height>HEIGHT) {
+    ctx.fillStyle=renderer.rockFill;ctx.fillRect(vx,HEIGHT,width,vy+height-HEIGHT);
   }
 }
-
 export function paintTerrain(renderer, world) {
   drawLandscape(renderer.ground, world);
   for (let id = SURFACE * COLS; id < COLS * ROWS; id++) drawTile(renderer.ground, world, id);
@@ -150,8 +157,8 @@ export function resizeView(renderer, camera, width, height) {
   if (!camera.sizes.includes(camera.scale)) camera.scale = camera.sizes[1];
   const step = camera.scale;
   // 가로가 월드보다 넓으면 월드 폭에 딱 맞춘다(양옆은 페이지 배경으로 액자처럼)
-  renderer.canvas.width = Math.max(step, Math.min(Math.floor(width / step), camera.sector ? SECTOR_WIDTH : WIDTH) * step);
-  renderer.canvas.height = Math.max(step, Math.floor(height / step) * step);
+  renderer.canvas.width = camera.wide ? Math.ceil(width/step)*step : Math.max(step, Math.min(Math.floor(width / step), camera.sector ? SECTOR_WIDTH : WIDTH) * step);
+  renderer.canvas.height = camera.wide ? Math.ceil(height/step)*step : Math.max(step,Math.floor(height/step)*step);
   renderer.ctx.imageSmoothingEnabled = false;
   constrain(renderer, camera);
 }
@@ -174,19 +181,23 @@ export function toWorld(renderer, camera, point) {
   };
 }
 
-function drawRooms(ctx, state) {
+function drawRooms(ctx,state,visualTime) {
   const { world, time, young } = state;
   for (const room of world.rooms) {
     const [x, y] = center(roomSpot(room));
     if (blueprint(room)) ctx.globalAlpha=0.35;
     drawSprite(ctx,room.type+'Mark',x-3,y-3);
     ctx.globalAlpha=1;
-    if (blueprint(room)) {
-      dotted(ctx,room.x*TILE,room.y*TILE,24,16);
-      ctx.fillStyle=palette[10];
-      const count=missing(room).reduce((n,[,amount])=>n+amount,0);
-      for(let i=0;i<count;i++)ctx.fillRect(x-8+i*2,y+6,1,1);
-      continue;
+    if(blueprint(room))continue;
+    if(room.flashUntil>state.time) {
+      const left=room.x*TILE,top=room.y*TILE;
+      ctx.fillStyle=palette[11];
+      ctx.fillRect(left,top,24,1);ctx.fillRect(left,top+15,24,1);
+      ctx.fillRect(left,top,1,16);ctx.fillRect(left+23,top,1,16);
+      for(const [dx,dy] of [[-2,-2],[24,-2],[-2,16],[24,16]]) {
+        ctx.fillStyle=palette[0];ctx.fillRect(left+dx,top+dy,3,3);
+        ctx.fillStyle=palette[10];ctx.fillRect(left+dx+1,top+dy+1,1,1);
+      }
     }
     const sy=synergy(world,room);
     if (sy.speed || sy.queen || sy.rest || state.relics.some((r)=>r.equipped?.roomId===room.id)) {
@@ -219,13 +230,15 @@ function drawRooms(ctx, state) {
 
 function drawAnts(ctx, state) {
   const overlap = new Map();
-  for (const ant of state.ants) {
+  const support=state.world.raid?.support??[];
+  for (const ant of [...state.ants,...support]) {
     const [fromX, fromY] = center(ant.tile);
     const [nextX, nextY] = center(ant.next ?? ant.tile);
     const slot = overlap.get(ant.tile) ?? 0;
     overlap.set(ant.tile, slot + 1);
-    const x = fromX + Math.round((nextX - fromX) * ant.progress) + [0, 1, -1][slot];
-    const y = fromY + Math.round((nextY - fromY) * ant.progress) + [0, -1, 1][slot];
+    const charge=ant.chargeUntil>state.time?(ant.chargeUntil-state.time>0.09?2:1):0;
+    const x = fromX+Math.round((nextX-fromX)*ant.progress)+[0,1,-1][slot%3]+charge*(ant.chargeX??0);
+    const y = fromY+Math.round((nextY-fromY)*ant.progress)+[0,-1,1][slot%3]+charge*(ant.chargeY??0);
     const pose = ((Math.floor(ant.walk / STRIDE) % 4) + 4) % 4;
     drawSprite(ctx, ant.role + pose, x - 4, y - (ant.role === 'worker' ? 3 : 4), ant.facing < 0);
     if (ant.supply) drawSprite(ctx,ant.supply.key,x+ant.facing*4-2,y-7);
@@ -240,19 +253,17 @@ function drawActivity(ctx, state, visualTime) {
     drawSprite(ctx, food.kind, x - 2, y - 2);
     if (food.priority > time) drawSprite(ctx, 'flag', x - 2, y - 9 - Math.floor(time * 4) % 2);
   }
-  if (world.emergency?.kind==='raid') {
-    const [x, y] = center(world.emergency.tile);
-    drawSprite(ctx, 'bug', x - 4, y - 9 + Math.floor(time * 5) % 2);
+  if(world.raid) {
+    const raid=world.raid;
+    const [x,y]=center(raid.tile);
+    const kind=raid.kind==='centipede'?'Centipede':'Aphid';
+    const flashing=raid.stunUntil>time;
+    drawSprite(ctx,'raid'+(flashing?'White':'')+kind,x-(raid.kind==='centipede'?5:4),y-8);
   }
   for (const job of world.jobs) {
     const [x, y] = center(job.tile);
-    drawSprite(ctx, 'dig', x - 4, y - 4);
+
     if (job.workers) drawSprite(ctx, 'dust', x - 3 + Math.floor(time * 29) % 6, y - Math.floor(time * 13) % 5);
-  }
-  const rejection = world.rejected;
-  if (rejection?.until > visualTime && Math.floor(visualTime * 12) % 2) {
-    const [x, y] = center(rejection.tile);
-    drawSprite(ctx, 'reject', x - 4, y - 4);
   }
   for (const item of world.particles) {
     const [x, y] = center(item.tile);
@@ -264,9 +275,9 @@ function drawActivity(ctx, state, visualTime) {
 function drawWeather(ctx, state) {
   const { time, world } = state;
   const day = time % DAY;
-  const weather = weatherAt(world.seed, time);
+  const weather = showers(time)?'rain':weatherAt(world.seed,time)==='clouds'?'clouds':'clear';
   const darkness = clamp(Math.min((day - 86) / 18, (DAY - day) / 12), 0, 1);
-  const shade = Math.max(darkness * 0.45, weather === 'clear' ? 0 : 0.12);
+  const shade = Math.max(darkness * 0.45 * nightShade(state.genes.glow), weather === 'clear' ? 0 : 0.12);
   if (shade) {
     ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha = shade;
@@ -275,7 +286,7 @@ function drawWeather(ctx, state) {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
-  if (darkness > 0.45) drawSprite(ctx, 'lamp', ENTRY * TILE + 1, SURFACE * TILE);
+  if (darkness * nightShade(state.genes.glow) > 0.45) drawSprite(ctx, 'lamp', ENTRY * TILE + 1, SURFACE * TILE);
   if (weather !== 'rain') return;
   for (let i = 0; i < 36; i++) {
     const x = Math.floor(noise(world.seed, i, 102) * WIDTH);
@@ -322,7 +333,7 @@ function drawExtras(ctx,state,preview) {
     const [x,y]=center(event.tile);
     ctx.fillStyle=palette[22];ctx.fillRect(x-2,y-7,2,2);
   }
-  if(preview)for(const cell of preview.stamp.cells) dotted(ctx,(preview.x+cell.dx)*TILE,(preview.y+cell.dy)*TILE,24,16);
+
 }
 
 function renderSector(ctx,state,moss) {
@@ -338,6 +349,66 @@ function renderSector(ctx,state,moss) {
   }
 }
 
+function drawEcology(ctx,state) {
+  const {world,time,season}=state;
+  for(const key of ['food','guard']) {
+    if(!world.trails[key])continue;
+    const trail=world.pheromone[key];
+    ctx.fillStyle=palette[key==='food'?20:22];
+    for(let tile=0;tile<SIZE;tile++) {
+      if(!trail[tile]||world.tiles[tile]!==OPEN)continue;
+      const [x,y]=center(tile);
+      ctx.globalAlpha=0.35+0.55*trail[tile]/15;
+      ctx.fillRect(x-2,y+(key==='food'?1:2),1,1);
+      ctx.fillRect(x,y+(key==='food'?1:2),1,1);
+    }
+    ctx.globalAlpha=1;
+  }
+  if(season==='autumn'||season==='winter')for(let i=0;i<35;i++) {
+    const x=Math.floor(noise(world.seed,i,804)*WIDTH);
+    const y=season==='winter'?52+Math.floor(noise(world.seed,i,805)*5):32+Math.floor((time*3+i*29)%23);
+    drawSprite(ctx,season==='winter'?'snowDot': i%2?'fallLeaf':'fallLeaf2',x,y);
+  }
+  if(state.genes.glow<3) {
+    ctx.fillStyle=palette[0];ctx.globalAlpha=.55;ctx.fillRect(0,32*TILE,WIDTH,HEIGHT-32*TILE);ctx.globalAlpha=1;
+  }
+  for(const event of world.deep) {
+    const concealed=state.genes.glow<3&&row(event.tile)>=32;
+    for(const tile of event.cells??[event.tile]) {
+      const [x,y]=center(tile);
+      const frame=Math.floor(time*4)%2;
+      const art=concealed?'deepOutline':event.kind+frame;
+      drawSprite(ctx,art,x-3,y-3);
+    }
+  }
+}
+
+function blueprintGuides(ctx,state,visualTime) {
+  for(const room of state.world.rooms) {
+    if(!blueprint(room))continue;
+    guideBox(ctx,room.x,room.y,3,2,'build',visualTime,{dotted:true});
+    const [x,y]=center(roomSpot(room));
+    const count=missing(room).reduce((n,[,amount])=>n+amount,0);
+    for(let i=0;i<count;i++) {
+      ctx.fillStyle=palette[0];ctx.fillRect(x-10+i*3,y+5,3,3);
+      ctx.fillStyle=palette[10];ctx.fillRect(x-9+i*3,y+6,1,1);
+    }
+  }
+}
+
+function raidHUD(ctx,state,camera) {
+  const raid=state.world.raid;
+  if(!raid)return;
+  const [wx,wy]=center(raid.tile);
+  const x=(wx-Math.round(camera.x))*camera.scale;
+  const y=(wy-10-Math.round(camera.y))*camera.scale;
+  const ratio=raid.hp/raid.maxHp;
+  ctx.fillStyle=palette[0];ctx.fillRect(x-7,y,14,4);
+  ctx.fillStyle=palette[3];ctx.fillRect(x-6,y+1,12,2);
+  ctx.fillStyle=palette[22];ctx.fillRect(x-6,y+1,Math.max(1,Math.round(12*ratio)),2);
+
+}
+
 export function render(renderer, state, camera, visualTime, preview) {
   const { canvas, ctx, terrain } = renderer;
   ctx.fillStyle = palette[1];
@@ -345,13 +416,22 @@ export function render(renderer, state, camera, visualTime, preview) {
   const scale = camera.scale;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, -Math.round(camera.x) * scale, -Math.round(camera.y) * scale);
-  if(camera.sector) {renderSector(ctx,state,renderer.mossFill);ctx.restore();return;}
+  if(camera.sector) {renderSector(ctx,state,renderer.mossFill);drawGuides(ctx,state,preview,visualTime,true);
+    drawRipples(ctx,state);drawConfirm(ctx,state);ctx.restore();return;}
   fillSurroundings(renderer, camera, scale);
   ctx.drawImage(terrain, 0, 0);
-  drawRooms(ctx, state);
+  drawEcology(ctx,state);
+  drawRooms(ctx,state,visualTime);
   drawActivity(ctx, state, visualTime);
   drawExtras(ctx,state,preview);
   drawAnts(ctx, state);
-  drawWeather(ctx, state);
+  drawWeather(ctx,state);
+  blueprintGuides(ctx,state,visualTime);
+  drawGuides(ctx,state,preview,visualTime);
+  drawRipples(ctx,state);
+  drawConfirm(ctx,state);
+  drawFloaters(ctx,state);
   ctx.restore();
+  raidHUD(ctx,state,camera);
+  drawPings(ctx,state,camera,canvas);
 }

@@ -1,3 +1,4 @@
+import { restoreRaid } from './raid.js';
 import { GOODS, ROOMS, SIZE, OPEN } from './config.js';
 import { RELICS } from './expansion.js';
 import { DESTINATIONS, STANCES } from './jobs.js';
@@ -78,6 +79,7 @@ function restorePaper(state,data) {
   }
   const keys=['shortStory','steadyStory','growthStory','windStory','tradeStory','moldStory','raidStory','expeditionStory'];
   state.paper={...state.paper,issue:p.issue,nextAt:p.nextAt,open:yes(p.open),
+    auto:['off','plain','edit'].includes(p.auto)?p.auto:'off',
     trust:int(p.trust,0,3)?p.trust:3,buff:['plain','edited'].includes(p.buff)?p.buff:null,
     articles:sample(p.articles,3).filter((a)=>a&&keys.includes(a.key)).map((a)=>({
       key:a.key,good:Object.hasOwn(GOODS,a.good)?a.good:'seed',ants:int(a.ants,-1000,1000)?a.ants:0,
@@ -154,11 +156,11 @@ export function restoreExtras(state,data) {
     if (finite(credit,0,1)) state.demand[tier+':'+key]=credit;
   }
   restoreSector(state,data); restoreRelics(state,data); restorePaper(state,data);
-  restoreSocial(state,data); restoreEvents(state,data); restoreLayouts(state,data);
+  restoreSocial(state,data); restoreEvents(state,data); restoreRaid(state,data); restoreLayouts(state,data);
 }
 export function saveExtras(state) {
   const keys=['era','paper','sector','relics','pendingRelic','expedition','diplomacy','quest','questNextAt','questSerial',
     'snapshots','stamps','post','satisfaction','demand','deliveries','festivalUntil','hint'];
   return {...Object.fromEntries(keys.map((k)=>[k,state[k]])),modules:state.world.modules,
-    emergency:state.world.emergency,hadMold:state.world.hadMold};
+    emergency:state.world.emergency,raid:state.world.raid,hadMold:state.world.hadMold};
 }

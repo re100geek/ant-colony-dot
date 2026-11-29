@@ -1,3 +1,5 @@
+import { setupFeedback } from './feedback.js';
+import { initialEcology, saveEcology, restoreEcology } from './ecology.js';
 import { GOODS, SIZE, COLS, ROWS, SURFACE, OPEN, ROOM_TYPES, FOODS, OCCUPANCY, HATCH_TIME, GROW_TIME, row } from './config.js';
 import { createWorld, roomTiles, adjacent } from './world.js';
 import { createAnt, startingAnts } from './ants.js';
@@ -52,8 +54,10 @@ export function createGame() {
     expedition:null, festivalUntil:0, hint:0, lastEvent:null, overflow:false, overflowShown:false,
     diplomacy:newDiplomacy(), pendingRelic:null, quest:null, questNextAt:70, questSerial:0,
     snapshots:[], stamps:defaultStamps(), post:newPost(), undo:[], flashUntil:0,
-    settings:{ speed:1,sound:false,language:'ko',paused:false },
+    settings:{ speed:1,sound:false,language:'ko',paused:false,vibration:true,floaters:true,events:true },
   };
+  initialEcology(state);
+  setupFeedback(state);
   state.stats = { production:emptyStock(), consumption:emptyStock(), idle:[], ...income(state) };
   return state;
 }
@@ -151,16 +155,22 @@ function restore(data) {
   state.generation = finite(data.generation, 0, 60) ? data.generation : 0;
   state.eggClock = finite(data.eggClock, 0, 12) ? data.eggClock : 0;
 
-  const { speed, sound, language, paused } = data.settings ?? {};
+  const { speed, sound, language, paused, vibration, floaters, events } = data.settings ?? {};
   state.settings = {
     speed: [1, 2, 4].includes(speed) ? speed : 1, sound: sound === true,
     language: language === 'en' ? 'en' : 'ko', paused: paused === true,
+    vibration:vibration!==false,floaters:floaters!==false,events:events!==false,
   };
   restoreSurface(state, data);
   try { world.paved=decodeTiles(data.paved); } catch { world.paved=new Uint8Array(SIZE); }
   world.paved=world.paved.map((v,id)=>world.tiles[id]===OPEN && row(id)>=SURFACE ? v : 0);
   world.pavedCount=world.paved.reduce((n,v)=>n+v,0);
   restoreExtras(state,data);
+  initialEcology(state);
+  restoreEcology(state,data);
+  for(const key of Object.keys(state.stock)) if(Number.isInteger(data.stock?.[key])) {
+    state.stock[key]=Math.min(storageLimit(world),Math.max(0,data.stock[key]));
+  }
   return state;
 }
 
@@ -170,8 +180,8 @@ export function loadGame() {
     if (!raw) return { state: createGame() };
     const data = JSON.parse(raw);
     const state = restore(data);
-    const reward = offlineReward(state, (Date.now() - data.savedAt) / 1000);
-    return { state, reward };
+    const away=Math.max(0,(Date.now()-data.savedAt)/1000);
+    return {state,reward:offlineReward(state,away),away};
   } catch {
     return { state: createGame(), message: 'saveRecovered' };
   }
@@ -185,7 +195,7 @@ export function saveGame(state, existingOnly = false) {
     jobs: world.jobs.map((job) => job.tile), foods: world.foods, foodSerial: world.foodSerial,
     nextFood: world.nextFood, nextEmergency: world.nextEmergency, stock:state.stock, drops:state.drops, young:state.young,
     time: state.time, eggClock: state.eggClock, generation: state.generation,
-    settings: state.settings, ...saveExtras(state),
+    settings: state.settings, ...saveExtras(state), ...saveEcology(state),
   };
   try {
     if (existingOnly && localStorage.getItem(SAVE_KEY) === null) return false;

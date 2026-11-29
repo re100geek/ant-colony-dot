@@ -1,3 +1,4 @@
+import { seasonAt, showers } from './ecology.js';
 import {
   COLS, ROWS, SURFACE, ENTRY, SIZE, OPEN, EARTH, DIG_TIME, DIG_COST, ROOM_TYPES,
   FOODS, index, column, row, inside,
@@ -69,10 +70,10 @@ export function rejectTile(world, tile, time) {
   world.rejected = { tile, until: time + 0.8 };
 }
 
-export function advanceDig(world, dt, time, emit) {
+export function advanceDig(world, dt, time, emit, speed=1) {
   const job = world.jobs[0];
   if (!job || !job.workers) return;
-  job.elapsed += dt * (job.workers === 2 ? 1.35 : 1);
+  job.elapsed += dt * speed * (job.workers === 2 ? 1.35 : 1);
   if (job.elapsed < DIG_TIME) return;
   world.tiles[job.tile] = OPEN;
   world.jobs.shift();
@@ -80,6 +81,7 @@ export function advanceDig(world, dt, time, emit) {
   markTile(world, job.tile);
   burst(world, job.tile, time, 'dust');
   emit('dig');
+  return job.tile;
 }
 
 export function burst(world, tile, time, kind) {
@@ -95,13 +97,15 @@ export function highlightFood(world, tile, time) {
 export function updateSurface(world, time) {
   world.particles = world.particles.filter((item) => time - item.time < 0.55);
   world.foods = world.foods.filter((food) => food.amount > 0);
-  if (time < world.nextFood) return;
+  if (time < world.nextFood || seasonAt(time)==='winter' || showers(time)) return;
   const id = world.foodSerial++;
-  world.nextFood = time + 30 + noise(world.seed, id, 40) * 60;
+  const season=seasonAt(time);
+  const bonus=season==='spring'||season==='autumn';
+  world.nextFood=time+(30+noise(world.seed,id,40)*60)/(bonus?1.5:1);
   const x = 8 + Math.floor(noise(world.seed, id, 41) * 17);
   const tile = index(x, SURFACE - 1);
   if (world.foods.length < 12 && !world.foods.some((food) => food.tile === tile)) {
-    world.foods.push({ id, tile, kind: FOODS[id % FOODS.length], amount: 3 + id % 2, priority: 0 });
+    world.foods.push({ id, tile, kind: bonus ? (id%2?'seed':season==='spring'?'nectar':'leaf') : FOODS[id % FOODS.length], amount: 3 + id % 2, priority: 0 });
   }
 }
 

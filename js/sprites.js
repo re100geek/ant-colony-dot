@@ -93,7 +93,8 @@ for (const name of ['worker', 'soldier']) {
   for (let step = 0; step < 4; step++) art[name + step] = frame(name, step);
 }
 
-function rasterize(rows, flip) {
+const INK_MAP = { a:'6', b:'8', '9':'5', '8':'4', '7':'3', k:'18', l:'18', m:'22', n:'13', j:'18' };
+function rasterize(rows, flip, dark = false) {
   const canvas = document.createElement('canvas');
   canvas.width = rows[0].length;
   canvas.height = rows.length;
@@ -102,7 +103,8 @@ function rasterize(rows, flip) {
   for (const [y, row] of rows.entries()) {
     for (const [x, ink] of Array.from(row).entries()) {
       if (ink === '.') continue;
-      ctx.fillStyle = palette[inks.indexOf(ink)];
+      const key = dark ? (INK_MAP[ink] ?? ink) : ink;
+      ctx.fillStyle = palette[inks.indexOf(key)];
       ctx.fillRect(flip ? canvas.width - 1 - x : x, y, 1, 1);
     }
   }
@@ -111,14 +113,14 @@ function rasterize(rows, flip) {
 
 const cache = new Map();
 
-export function sprite(name, flip = false) {
-  const key = flip ? name + ':left' : name;
-  if (!cache.has(key)) cache.set(key, rasterize(art[name], flip));
+export function sprite(name, flip = false, dark = false) {
+  const key = (flip ? name + ':left' : name) + (dark ? ':ink' : '');
+  if (!cache.has(key)) cache.set(key, rasterize(art[name], flip, dark));
   return cache.get(key);
 }
 
-export function drawSprite(ctx, name, x, y, flip = false, scale = 1) {
-  const img = sprite(name, flip);
+export function drawSprite(ctx, name, x, y, flip = false, scale = 1, dark = false) {
+  const img = sprite(name, flip, dark);
   ctx.drawImage(img, Math.round(x), Math.round(y), img.width * scale, img.height * scale);
 }
 
@@ -133,3 +135,76 @@ export function drawPanel(ctx, width, height) {
     }
   }
 }
+
+Object.assign(art,{
+  spring:['...m...','..mbm..','...m...','...j...','..jj...','....j..','.......'],
+  summer:['...a...','.a.a.a.','..aaa..','aaaaaaa','..aaa..','.a.a.a.','...a...'],
+  autumn:['....9..','...999.','..9899.','.9899..','.999...','..7....','.7.....'],
+  winter:['...b...','.b.b.b.','..bbb..','bbbbbbb','..bbb..','.b.b.b.','...b...'],
+  snowDot:['b'],fallLeaf:['.9','8.'],fallLeaf2:['m.','.7'],
+  water0:['.......','.lnnn..','lnllnn.','nlnnnnl','.lnnll.','.......'],
+  water1:['.......','.nnln..','lnnnll.','nlennnn','.nnlln.','.......'],
+  amber0:['..a....','.a99...','a9999..','aa999..','.99a...','..a....'],
+  amber1:['..b....','.a99...','a9b99..','aa999..','.99a...','..a....'],
+  centipede0:['.......','.m.m.m.','..777..','.78787.','..777..','.m.m.m.'],
+  centipede1:['.......','..m.m..','.m777m.','.78787.','.m777m.','..m.m..'],
+  deepOutline:['.......','..ddd..','.d...d.','.d...d.','..ddd..'],
+  uiBuild:['.....','..88.','..8a.','.7...','7....'],uiStats:['.....','....a','..k.a','m.k.a','m.k.a'],
+  uiPaper:['.bbb.','.b3b.','.bbb.','.b3b.','.bbb.'],uiExped:['...a.','..a9.','.a9..','.9...','.....'],
+  uiSector:['.....','.k.k.','.kkk.','.kak.','.....'],uiManage:['.999.','9a9a9','9a9a9','9a9a9','.999.'],
+  uiTools:['a...a','.a.a.','..m..','.a.a.','a...a'],uiMenu:['.....','aaaaa','.....','aaaaa','.....'],
+  uiClose:['a...a','.a.a.','..a..','.a.a.','a...a'],uiPause:['.....','.a.a.','.a.a.','.a.a.','.....'],
+  uiPlay:['.....','.a...','.aaa.','.a...','.....'],uiSound:['...a.','..aa.','aaa.a','..aa.','...a.'],
+  uiMute:['...a.','a.aa.','aaa..','..aaa','...a.'],uiUndo:['..a..','.aaaa','aaaa.','..a.a','...aa'],
+  uiSpeed:['..a..','.aa..','aaaa.','.aa..','..a..'],uiAction:['.....','..a..','.aaa.','..a..','.....'],
+  uiCheck:['....k','...k.','k.k..','.k...','.....'],uiLock:['.999.','9...9','99999','99a99','99999'],
+  uiResearch:['.k.k.','..a..','..a..','.k.k.','k...k'],uiTimeline:['.aaa.','a...a','a.aaa','a...a','.aaa.'],
+  uiAward:['.aaa.','aabaa','.aaa.','..a..','.aaa.'],uiTrail:['k....','..k..','k...m','..m..','....m'],
+  uiTrade:['.aaa.','a...a','.aaa.','..a..','.aaa.'],
+});
+Object.assign(art,{
+  raidAphid:['..i...i..','...i.i...','.ijjkjji.','ijjljljji','.ijjkjji.','..i...i..'],
+  raidCentipede:['..m.m.m.m..','...77777...','m778787877m','..7787877..','...77777...','..m.m.m.m..'],
+  raidWhiteAphid:['..b...b..','...b.b...','.bbbbbbb.','bbbbbbbbb','.bbbbbbb.','..b...b..'],
+  raidWhiteCentipede:['..b.b.b.b..','...bbbbb...','bbbbbbbbbbb','..bbbbbbb..','...bbbbb...','..b.b.b.b..'],
+  // 8×8 UI 아이콘: 실루엣 + 1px 외곽선으로 20px에서도 읽히게
+  resDrops:['....1...','...1a1..','..1aa1..','..1ab1..','.1abba1.','.1abba1.','..1ba1..','...11...'],
+  resSeed:['.....1..','....1k1.','...1k1..','..1a1...','.1aa1...','1abba1..','1abba1..','.1111...'],
+  resBread:['........','..1111..','.1aaaa1.','1abaaba1','1abaaab1','1aaaaaa1','.1aaaa1.','..1111..'],
+  resTimber:['........','11111111','1abaaba1','11111111','1abaaba1','11111111','1abaaba1','11111111'],
+  resBrick:['........','111.1111','1a1.1ab1','111.1111','111.1111','1a1.1ab1','111.1111','........'],
+  resAnt:['........','.1...1..','.1a1a1..','..1a1...','.1a1a1..','1a1.1a1.','.1...1..','........'],
+  uiStats:['........','......11','...11.11','...11.11','11.11.11','11.11.11','11.11.11','........'],
+  uiPaper:['.111111.','1bbbbbb1','1b1111b1','1bbbbbb1','1b1111b1','1bbbbbb1','1b1111b1','.111111.'],
+  uiExped:['...1....','..1a1...','.1aaa1..','1aaaaa1.','.1aa1...','..1m1...','..1m1...','..111...'],
+  uiSector:['........','...11...','..1nn1..','.1nnnn1.','1nn11nn1','1n1..1n1','111..111','........'],
+  uiTrade:['...111..','..1aaa1.','111aaa111','1a1.1.1a','1a1.1.1a','111.1.11','...1a1..','..11111.'],
+  uiCamera:['........','...111..','.1111111','1a111111','1a1bb1a1','1a1111a1','.111111.','........'],
+  uiStamp:['...11...','..1aa1..','..1aa1..','...11...','..1111..','.1a99a1.','1aaaaaa1','11111111'],
+  uiResearch:['..111...','..1b1...','..1b1...','.1bbb1..','1bbbbb1.','1bkkkb1.','1bbbbb1.','.11111..'],
+  uiTimeline:['1111111.','1a1a1a11','1111111.','1a1a1a11','1111111.','1a1a1a11','1111111.','........'],
+  uiAward:['..111...','.1aaa1..','1a9a9a1.','1a9a9a1.','.1aaa1..','..1m1...','.1m1m1..','..1m1...'],
+  uiBuild:['.....11.','....1aa1','...1a991','..1a991.','.1a991..','1a991...','1911....','11......'],
+  uiManage:['1111111.','1aaaaa1.','1a111a1.','1aaaaa1.','1a111a1.','1aaaaa1.','1111111.','........'],
+  uiTools:['......11','.....1a1','....1a1.','...1a1..','..1a1...','.1a1....','1a1.....','11......'],
+  uiClose:['1.....1.','.1...1..','..1.1...','...1....','..1.1...','.1...1..','1.....1.','........'],
+  uiPause:['.11..11.','.11..11.','.11..11.','.11..11.','.11..11.','.11..11.','........','........'],
+  uiPlay:['1.......','11......','111.....','1111....','111.....','11......','1.......','........'],
+  uiSound:['...11...','..1111..','.111111.','1111111.','.111111.','..1111..','...11...','.......1'],
+  uiMute:['...11...','..1111..','.1.11.1.','1..11..1','.1.11.1.','..1111..','...11...','........'],
+  uiUndo:['........','..1.....','.11.....','1111111.','.11.....','..1.....','........','........'],
+  uiSpeed:['...11...','..1111..','.111111.','...11...','...11...','...11...','........','........'],
+  uiCheck:['......k.','.....k..','k...k...','.k.k....','..k.....','........','........','........'],
+  uiLock:['..1111..','.1aaaa1.','.1a11a1.','11111111','1a9999a1','1a9aa9a1','1a9999a1','11111111'],
+  uiSilo:['..1111..','.1aaaa1.','1a9aa9a1','1a9aa9a1','.1aaaa1.','..1aa1..','..1aa1..','..1111..'],
+  uiTrail:['..k...k.','........','k...k...','........','..k...k.','........','k...k...','........'],
+  uiPave:['........','1111111.','1a9a9a1.','1111111.','1a9a9a1.','1111111.','........','........'],
+  uiHome:['...11...','..1aa1..','.1aaaa1.','1aaaaaa1','1a1aa1a1','1a1aa1a1','11111111','........'],
+  uiMenu:['........','11111111','........','11111111','........','11111111','........','........'],
+  uiQuest:['..1111..','.1aaaa1.','1aa11aa1','1aa11aa1','1aa11aa1','1aaaaaa1','1aaa11a1','.1aaaa1.'],
+  quickPaper:['.bbbbbb.','babbbbba','bb3333ba','bbbbbbba','bb33bbba','bbbbbbba','.aaaaaa.','........'],
+  quickTrade:['...a....','..aaa...','...a....','aaaaaaa.','a.a.a.a.','aa..aaa.','..aaa...','.aaaaa..'],
+  quickCamera:['........','...aaa..','.aaaaaa.','aa333aaa','aa3n3aaa','aa333aaa','.aaaaaa.','........'],
+  quickStamp:['...aa...','..abba..','..abba..','...aa...','..aaaa..','.aa99aa.','aaaaaaaa','99999999'],
+  quickStats:['.......a','.......a','...k...a','...k...a','m..k...a','m..k...a','m..k...a','aaaaaaaa'],
+});

@@ -27,7 +27,7 @@ export const HATCH_TIME = 60;
 export const GROW_TIME = 120;
 export const OFFLINE_CAP = 8 * 3600;
 export const SAVE_INTERVAL = 5;
-export const FOODS = ['seed', 'leaf', 'sugar'];
+export const FOODS = ['seed', 'leaf', 'sugar', 'nectar'];
 export const index = (x, y) => y * COLS + x;
 export const column = (id) => id % COLS;
 export const row = (id) => Math.floor(id / COLS);

@@ -1,3 +1,4 @@
+import { badge } from './feedback.js';
 import { COLS2, ROWS2, TILE, ROOMS, TRADE_PERIOD, ENTRY, SURFACE, OPEN, index } from './config.js';
 import { addGood, pay, productionFactor } from './economy.js';
 
@@ -71,5 +72,6 @@ export function updateSector(state, dt) {
   if (moved.length) {
     sector.transport = { at: state.time, key: moved[0], path:shipmentPath(state.world) };
     state.lastEvent = 'tradeStory';
+    badge(state,'post');
   }
 }

@@ -1,4 +1,8 @@
-import { DAY, GOODS, ROOMS, SURFACE, index } from './config.js';
+import { createEventFeed, eventNotice, feedbackSettings, installPressedButtons } from './ui-feedback.js';
+import { rally, summon, nearestSoldiers } from './raid.js';
+import { createReel, researchPanel, achievementsPanel, trailPanel } from './ui-ecology.js';
+import { seasonRemaining, showers, yearAt, dayAt } from './ecology.js';
+import { DAY, GOODS, ROOMS, SURFACE, index, nightAt } from './config.js';
 import { upgrade, upgradeCost, promote, nextTier } from './economy.js';
 import { roomAt } from './world.js';
 import { answerEmergency, startFestival } from './jobs.js';
@@ -9,18 +13,23 @@ import { RELICS, captureStamp, applyStamp, promoteAll, finishAll, moveRoom, demo
   undoLast, placeSilo, removeSilo, siloTarget, completeQuest } from './expansion.js';
 import { strings } from './locale.js';
 import { el, button, icon, diplomacyPanel, expeditionPanel, paperPanel, postPanel, relicPanel,
-  roomDetails, roomTitle, statsPanel, shortagePanel } from './ui-panels.js';
+  decorateButton, roomDetails, roomTitle, statsPanel, shortagePanel } from './ui-panels.js';
 
 const byId=(id)=>document.getElementById(id);
 const txt=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
 const plans = { stats:statsPanel,paper:paperPanel,expedition:expeditionPanel,diplomacy:diplomacyPanel,
-  post:postPanel,relics:relicPanel,shortage:shortagePanel };
+  post:postPanel,relics:relicPanel,shortage:shortagePanel,research:researchPanel,achievements:achievementsPanel,trail:trailPanel };
 
 export function createUI(getState, actions) {
   const sheet=byId('sheet'),content=byId('sheet-content'),toast=byId('toast');
+  const reel=createReel();
+  const feed=createEventFeed(byId('event-feed'));
   const choice={destination:'moss',stance:'push'};
   let panel=null, target=null, mode=null, armed=0, expiry=0, nextStats=0, deferred=null;
-  let alertSignature='',sectorSignature='';
+  const panelStack=[];
+  let leavingHistory=false, quick=null;
+  const quickArt={paper:'quickPaper',post:'quickTrade',album:'quickCamera',stamps:'quickStamp',stats:'quickStats'};
+  let alertSignature='',sectorSignature='',lastSheetGesture=0,statsSignature='',paperSignature='';
   const language=()=>getState().settings.language==='ko'?0:1;
   const name=(table,key)=>table[key]?.[language()]??'';
   const good=(key)=>GOODS[key]?.[language()===0?'ko':'en']??'';
@@ -30,23 +39,61 @@ export function createUI(getState, actions) {
   const pair=(label,callback,key)=>button(t(label),callback,key);
   const line=(value)=>el('p',value,'block');
 
+  const ERROR_KEYS=new Set(['needsSpace','occupied','disconnected','needsTunnel','chooseRoom','queenOnly',
+    'materials','poor','locked','lowNeeds','noBrick','alreadyTravel','noTrust','festivalNeeds',
+    'chooseDestination','needSoldiers','noEmergency']);
   function notify(key,data={},duration=2900) {
     const args={...data};
+    if(ERROR_KEYS.has(key)) {
+      toast.classList.remove('shake');
+      void toast.offsetWidth;
+      toast.classList.add('shake');
+      setTimeout(()=>toast.classList.remove('shake'),420);
+    }
     if (Object.hasOwn(ROOMS,args.room)) args.room=t(args.room);
     if (Object.hasOwn(GOODS,args.good)) args.good=good(args.good);
     if (Object.hasOwn(RELICS,args.relic)) args.relic=name(RELICS,args.relic);
+    if(args.title)args.title=t(args.title);
+    if(args.kind)args.kind=t(args.kind==='water'?'groundwater':args.kind);
+    if(eventNotice(getState(),key,args,t))return;
     txt(toast,t(key,args));
     toast.hidden=false;expiry=performance.now()+duration;
   }
   function act(key,callback,data) {
     if (key) notify(key,data);
+    if (['built','bulkFinished','siloBuilt'].includes(key))actions.emit('build');
+    if (['upgraded','promoted','bulkPromoted'].includes(key))actions.emit('upgrade');
+    if (['dealDone','absorbedNow','surplusSold'].includes(key))actions.emit('coin');
     callback?.();
     actions.persist();
   }
-  function close() {
-    panel=null;target=null;sheet.hidden=true;armed=0;
+  function armHistory() {
+    if(!leavingHistory&&!history.state?.colonyPanel)history.pushState({colonyPanel:true},'');
+  }
+  function close(fromBrowser=false) {
+    panel=null;target=null;quick=null;panelStack.length=0;sheet.hidden=true;armed=0;
     byId('menu').setAttribute('aria-expanded','false');
-    byId('build').setAttribute('aria-expanded','false');
+    for(const id of ['build','manage','tools-menu'])byId(id).setAttribute('aria-expanded','false');
+    syncQuick();
+    if(!fromBrowser&&history.state?.colonyPanel&&!leavingHistory) {
+      leavingHistory=true;
+      history.back();
+    }
+  }
+  function panelBack(fromBrowser=false) {
+    const parent=panelStack.pop();
+    if(!parent){close(fromBrowser);return;}
+    quick=parent.quick;
+    show(parent.panel,parent.item);
+    if(fromBrowser)armHistory();
+  }
+  function changedHistory() {
+    if(leavingHistory) {
+      leavingHistory=false;
+      if(panel)armHistory();
+      return;
+    }
+    if(panel)panelBack(true);
   }
   function choose(selection) {
     close();
@@ -60,29 +107,55 @@ export function createUI(getState, actions) {
     const s=getState();
     const api={ s,t,good,name,content,choice,open,choose,act,close,actions,redo:refresh };
     content.replaceChildren();
+    if(panel==='stats')statsSignature=statsKey(s);
+    if(panel==='paper')paperSignature=paperKey(s);
     if (plans[panel]) plans[panel](api,target);
     else if (panel==='room') showRoom(api,target);
     else if (panel==='build') showBuild(api);
     else if (panel==='menu') showMenu(api);
+    else if (panel==='manage'||panel==='toolsMenu') showTab(api,panel);
+    else if (panel==='timeline') reel.show(api);
     else if (panel==='album') showAlbum(api);
     else if (panel==='stamps') showStamps(api);
     else if (panel==='silo') showSilo(api,target);
     txt(byId('sheet-title'),panel==='room'?roomTitle(api,target):t(panel==='paper'?'paperTitle':panel==='stamps'?'stamp':panel));
     sheet.scrollTop=scroll;
   }
-  function open(key,item,automatic=false) {
+  function open(key,item,automatic=false,root=false) {
     if (key==='sector') {
       if (getState().era<2) return notify('locked');
       close();mode=null;actions.sector();return;
     }
     if (automatic && getState().world.emergency) {deferred=key;return;}
     if (['expedition','diplomacy'].includes(key)&&getState().era<2) return notify('locked');
-    if (!plans[key]&&!['room','build','menu','album','stamps','silo'].includes(key)) return;
+    if (!plans[key]&&!['room','build','menu','manage','toolsMenu','timeline','album','stamps','silo'].includes(key)) return;
+    if(root||automatic){panelStack.length=0;quick=null;}
+    else if(panel&&panel!==key)panelStack.push({panel,item:target,quick});
+    show(key,item,!automatic);
+    armHistory();
+  }
+  function show(key,item,read=true) {
     mode=null;panel=key;target=item;armed=0;
-    sheet.hidden=false;sheet.dataset.kind=key;sheet.scrollTop=0;
+    if(read) {
+      if(key!=='paper'||!getState().paper.open)delete getState().fx.badges[key];
+    }
+    sheet.hidden=false;sheet.dataset.kind=key;sheet.scrollTop=0;lastSheetGesture=performance.now();
     byId('menu').setAttribute('aria-expanded',String(key==='menu'));
-    byId('build').setAttribute('aria-expanded',String(key==='build'));
-    refresh();syncButtons();
+    for(const [id,value] of [['build','build'],['manage','manage'],['tools-menu','toolsMenu']])
+      byId(id).setAttribute('aria-expanded',String(key===value));
+    refresh();syncButtons();syncQuick();
+  }
+  function syncQuick() {
+    for(const item of document.querySelectorAll('[data-quick]')) {
+      const key=item.dataset.quick;
+      decorateButton(item,quickArt[key],t(key==='stamps'?'stamp':key),true,false);
+      item.setAttribute('aria-pressed',String(quick===key));
+      item.dataset.unread=String(Boolean(getState().settings.events&&(getState().fx.badges[key]||(key==='paper'&&getState().paper.open))));
+    }
+  }
+  function quickOpen(key) {
+    if(quick===key){close();return;}
+    quick=key;panelStack.length=0;show(key);armHistory();
   }
 
   function showRoom(api,room) {
@@ -114,7 +187,14 @@ export function createUI(getState, actions) {
     content.append(commands);
   }
   function showBuild({s}) {
-    if (!actions.inSector()) content.append(pair('bulkFinish',()=>act('bulkFinished',refresh,finishAll(s)),'finish-all'));
+    if(!actions.inSector()) {
+      const tools=el('div',undefined,'grid build-tools');
+      tools.append(pair('stamps',()=>open('stamps'),'stamps'),pair('trail',()=>open('trail'),'trail'),
+        pair('pave',()=>choose({kind:'pave'}),'pave'),pair('silo',()=>choose({kind:'silo'}),'silo'));
+      tools.firstElementChild.querySelector('span').textContent=t('stamp');
+      content.append(tools,line(t('trailCount',{n:s.world.trails.food,m:s.world.trails.guard})),
+        pair('bulkFinish',()=>act('bulkFinished',refresh,finishAll(s)),'finish-all'));
+    }
     const rooms=el('div',undefined,'grid');
     for (const [type,info] of Object.entries(ROOMS)) {
       if (Boolean(info.sector)!==actions.inSector() || type==='queen') continue;
@@ -124,26 +204,39 @@ export function createUI(getState, actions) {
       rooms.append(item);
     }
     content.append(rooms);
-    if (!actions.inSector()) content.append(pair('pave',()=>choose({kind:'pave'}),'pave'),pair('silo',()=>choose({kind:'silo'}),'silo'));
+
+  }
+  function showTab({s},tab) {
+    const buttons=el('div',undefined,'grid');
+    const choices=tab==='manage'?['stats','paper','diplomacy','expedition','post','album']:
+      ['research','relics','timeline','achievements'];
+    for(const key of choices) {
+      const available=s.era>=2||!['expedition','diplomacy'].includes(key);
+      const item=pair(key==='diplomacy'&&!available?'diplomacyLocked':key,()=>open(key),key);
+      item.disabled=!available;buttons.append(item);
+    }
+    if(tab==='manage')buttons.append(pair('bulkPromote',()=>{
+      const result=promoteAll(s);act(result.n||result.m?'bulkPromoted':'lowNeeds',null,result);
+    },'promote-all'));
+    content.append(buttons);
   }
   function showMenu({s}) {
     content.append(line(t('help')));
     const buttons=el('div',undefined,'grid');
-    for (const key of ['stats','paper','expedition','sector','diplomacy','relics','album','stamps','post']) {
-      const available=s.era>=2||!['expedition','sector','diplomacy'].includes(key);
-      const label=key==='stamps'?'stamp':key==='diplomacy'&&!available?'diplomacyLocked':key;
-      const b=pair(label,()=>open(key),key);b.disabled=!available;buttons.append(b);
-    }
-    buttons.append(pair('bulkPromote',()=>{
-      const result=promoteAll(s);act(result.n||result.m?'bulkPromoted':'lowNeeds',null,result);
-    },'promote-all'),pair('save',()=>notify(actions.persist()?'saved':'saveUnavailable'),'save'),
+    buttons.append(pair('save',()=>notify(actions.persist()?'saved':'saveUnavailable'),'save'),
     pair('language',()=>{s.settings.language=s.settings.language==='ko'?'en':'ko'; translate();act(null,refresh);},'language'));
     const reset=pair('reset',()=>{
       if (armed>performance.now()) {close();mode=null;actions.reset();return;}
-      armed=performance.now()+3000;txt(reset,t('resetAgain'));notify('resetPrompt');
+      armed=performance.now()+3000;decorateButton(reset,'uiAction',t('resetAgain'));notify('resetPrompt');
     },'reset');
-    buttons.append(reset);
-    content.append(buttons);
+    buttons.append(reset,...feedbackSettings(s,t,actions.persist,refresh));
+    content.append(buttons,line(t('shortcuts')));
+    const links=el('div',undefined,'grid');
+    for(const key of ['stats','paper','diplomacy','relics','album','stamps','post','research','timeline','achievements']) {
+      const item=pair(key==='stamps'?'stamp':key,()=>open(key),key);
+      item.disabled=key==='diplomacy'&&s.era<2;links.append(item);
+    }
+    content.append(links);
   }
   function showAlbum({s}) {
     const grid=el('div',undefined,'album');
@@ -160,7 +253,7 @@ export function createUI(getState, actions) {
       else b.textContent=t('empty');
       grid.append(b);
     }
-    content.append(grid);
+    content.append(grid,pair('timeline',()=>open('timeline'),'timeline'));
   }
   function showStamps({s}) {
     content.append(pair('capture',()=>choose({kind:'capture'}),'capture'));
@@ -218,9 +311,9 @@ export function createUI(getState, actions) {
   function syncButtons() {
     const s=getState();
     const {paused,sound,speed}=s.settings;
-    txt(byId('pause'),t(paused?'resume':'pause'));byId('pause').setAttribute('aria-pressed',paused);
-    txt(byId('sound'),t(sound?'soundOn':'soundOff'));byId('sound').setAttribute('aria-pressed',sound);
-    txt(byId('build'),t(mode?'cancel':'build'));byId('build').classList.toggle('active',Boolean(mode));
+    decorateButton(byId('pause'),paused?'uiPlay':'uiPause',t(paused?'resume':'pause'),true);byId('pause').setAttribute('aria-pressed',paused);
+    decorateButton(byId('sound'),sound?'uiSound':'uiMute',t(sound?'soundOn':'soundOff'),true);byId('sound').setAttribute('aria-pressed',sound);
+    decorateButton(byId('build'),'uiBuild',t(mode?'cancel':'build'));byId('build').classList.toggle('active',Boolean(mode));
     byId('undo').disabled=!s.undo.length||actions.inSector();
     for(const item of document.querySelectorAll('[data-speed]')) item.setAttribute('aria-pressed',Number(item.dataset.speed)===speed);
   }
@@ -228,26 +321,75 @@ export function createUI(getState, actions) {
     const [a,b,c]=[1,2,3].map((tier)=>s.ants.filter((ant)=>ant.tier===tier).length);
     txt(byId('era'),t('era'+s.era));byId('era').dataset.era=s.era;
     const net=s.stats.net;
-    txt(byId('net'),t('drops')+' '+Math.floor(s.drops)+' '+(net>=0?'+':'−')+Math.abs(net).toFixed(1)+t('perMinute'));
-    byId('net').dataset.sign=net>=0?'positive':'negative';
-    const compact=innerWidth<540;
-    const timber=compact?t('hudTimber'):good('timber');
-    const brick=compact?t('hudBrick'):good('brick');
-    txt(byId('materials'),timber+' '+s.stock.timber+' · '+brick+' '+s.stock.brick);
-    const seed=compact?t('hudSeed'):good('seed'),bread=compact?t('hudBread'):good('bread');
-    const ants=t('ants')+' '+s.ants.length+'('+[a,b,c].join('·')+')';
+    hudChip(byId('net'),'resDrops',t('drops'),String(Math.floor(s.drops)),
+      (net>=0?'+':'−')+Math.abs(net).toFixed(1)+t('perMinute'),net>=0?'positive':'negative');
+    byId('net').title=t('drops');
+    hudGoods(byId('materials'),[['resTimber',t('hudTimber'),s.stock.timber],['resBrick',t('hudBrick'),s.stock.brick]]);
+    hudGoods(byId('inhabitants'),[['resAnt',t('ants'),s.ants.length,[a,b,c].join('·')],
+      ['resSeed',t('hudSeed'),s.stock.seed],['resBread',t('hudBread'),s.stock.bread]]);
     const eggs=s.young.filter((y)=>y.age<60).length;
-    const resources=seed+s.stock.seed+' '+bread+s.stock.bread;
-    txt(byId('inhabitants'),ants+' · '+resources+(compact?'':' · '+t('eggs')+' '+eggs));
-    byId('inhabitants').title=good('seed')+' '+s.stock.seed+' · '+good('bread')+' '+s.stock.bread+' · '+t('eggs')+' '+eggs;
+    byId('inhabitants').title=t('ants')+' '+s.ants.length+' · '+good('seed')+' '+s.stock.seed+
+      ' · '+good('bread')+' '+s.stock.bread+' · '+t('eggs')+' '+eggs;
     for (const node of document.querySelectorAll('[data-panel]')) {
       const key=node.dataset.panel;
       node.disabled=['expedition','sector'].includes(key)&&s.era<2;
       node.dataset.new=String(key==='paper'&&s.paper.open);
       const extra=key==='paper'&&s.paper.open?' !':key==='expedition'&&s.expedition?.status==='travel'?
         ' '+Math.ceil(s.expedition.end-s.time):'';
-      txt(node,t(key)+extra);
+      decorateButton(node,{stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector'}[key],t(key)+extra,true,true);
+      node.title=t(key)+extra;
     }
+  }
+  function flashDelta(chip,node,next) {
+    const prev=chip.dataset.value;
+    if(prev!==undefined&&prev!==next&&Number.isFinite(Number(prev))&&Number.isFinite(Number(next))) {
+      if(Number(next)>Number(prev))chip.dataset.delta='up'; else if(Number(next)<Number(prev))chip.dataset.delta='down';
+      clearTimeout(Number(chip.dataset.timer||0));
+      chip.dataset.timer=String(setTimeout(()=>{delete chip.dataset.delta;},280));
+    }
+    chip.dataset.value=next;
+    if(node&&node.textContent!==next)node.textContent=next;
+  }
+  function hudChip(parent,art,label,value,suffix,sign) {
+    if(parent.dataset.art!==art) {
+      parent.replaceChildren(el('span',undefined,'hud-label'),el('b',undefined,'hud-value'),el('small',undefined,'hud-suffix'));
+      parent.dataset.art=art;
+    }
+    txt(parent.querySelector('.hud-label'),label);
+    flashDelta(parent,parent.querySelector('.hud-value'),value);
+    txt(parent.querySelector('.hud-suffix'),suffix);
+    parent.dataset.sign=sign;
+  }
+  function hudGoods(parent,values) {
+    for(const [i,[art,label,value,sub]] of values.entries()) {
+      let chip=parent.children[i];
+      if(!chip||chip.dataset.art!==art) {
+        chip=el('span',undefined,'hud-resource');
+        chip.dataset.art=art;
+        chip.append(el('span',undefined,'hud-label'),el('b',undefined,'hud-value'));
+        if(sub!==undefined)chip.append(el('small',undefined,'tier-counts'));
+        parent.children[i]?.remove();
+        parent.insertBefore(chip,parent.children[i]??null);
+      }
+      txt(chip.querySelector('.hud-label'),label);
+      flashDelta(chip,chip.querySelector('.hud-value'),String(value));
+      if(sub!==undefined&&chip.lastElementChild?.classList.contains('tier-counts'))
+        txt(chip.lastElementChild,' '+sub);
+    }
+  }
+  function showSeason(s) {
+    const node=byId('season');
+    if(node.dataset.season!==s.season) {
+      node.dataset.season=s.season;
+      node.replaceChildren(icon(s.season,16,16,2),el('span'));
+    }
+    const text=[t('yearLabel',{n:yearAt(s.time)}),t(s.season),t('dayLabel',{n:dayAt(s.time)}),
+      t(nightAt(s.time)?'nighttime':'daylight')].join(' · ');
+    txt(node.lastElementChild,text);
+    node.title=text+' · '+t('seasonTime',{n:seasonRemaining(s.time)});
+    const reserve=byId('winter-stock');
+    reserve.hidden=s.season!=='winter';
+    if(!reserve.hidden)txt(reserve,t('winterStock',{n:s.foodDays.toFixed(1)}));
   }
   function fillAlerts(s) {
     const event=s.world.emergency;
@@ -256,15 +398,20 @@ export function createUI(getState, actions) {
     out.hidden=!sector;
     byId('quest').hidden=sector||!s.quest||Boolean(event)||s.paper.open;
     byId('flash').hidden=!(s.flashUntil>s.time);
-    const code=String(language())+JSON.stringify(event&&[event.kind,event.roomId,event.resolveAt]);
+    const raid=s.world.raid;
+    const hasGuard=raid&&nearestSoldiers(s).length>0;
+    const code=String(language())+JSON.stringify(event&&[event.kind,event.roomId,event.resolveAt,raid?.kind,hasGuard,s.genes.acid]);
     if (code!==alertSignature) {
       alertSignature=code;bar.replaceChildren();
-      if (event) {
+      if (raid) {
+        bar.append(el('b',t(raid.kind==='aphid'?'aphid':'centipedeRaid')),
+          pair('raidRally',()=>act(rally(s)),'raid-rally'));
+        if(!hasGuard)bar.append(button(t('raidSupport')+' · 10',()=>act(summon(s)),'raid-support'));
+      } else if (event) {
         const room=s.world.rooms.find((r)=>r.id===event.roomId);
         bar.append(el('b',t(event.kind,{room:room?t(room.type):''})),
-          button(t(event.kind==='mold'?'water':'mobilize')+' '+(event.kind==='mold'?8:10),
-            ()=>act(answerEmergency(s,'pay')),'emergency-pay'));
-        if (event.kind==='mold') bar.append(pair('squad',()=>act(answerEmergency(s,'squad')),'emergency-squad'));
+          button(t('water')+' '+(s.genes.acid>=3?0:8),()=>act(answerEmergency(s,'pay')),'emergency-pay'),
+          pair('squad',()=>act(answerEmergency(s,'squad')),'emergency-squad'));
       }
     }
     const signature=JSON.stringify([language(),s.sector.stock,s.sector.trade,sector]);
@@ -276,35 +423,51 @@ export function createUI(getState, actions) {
     }
   }
 
+  const paperKey=(s)=>[s.paper.issue,s.paper.open,s.paper.auto,s.paper.trust,s.era].join(':');
+  function statsKey(s) {
+    return JSON.stringify([yearAt(s.time),s.stats,s.stock,s.world.pavedCount,s.paper.buff,s.post.rate]);
+  }
   function update(now,observing) {
     const s=getState();
     if (now>=expiry) toast.hidden=true;
     const reset=content.querySelector('[data-action="reset"]');
-    if (reset&&armed&&now>=armed) {armed=0;txt(reset,t('reset'));}
-    if (!s.world.emergency&&deferred) {const key=deferred;deferred=null;open(key);}
+    if (reset&&armed&&now>=armed) {armed=0;decorateButton(reset,'uiAction',t('reset'));}
+    if (!s.world.emergency&&deferred) {const key=deferred;deferred=null;if(key!=='paper'||s.paper.open)open(key);}
     document.querySelector('.shell').classList.toggle('observing',observing&&!panel&&!mode);
-    fillHud(s);fillAlerts(s);syncButtons();
-    txt(byId('weather'),t(weatherAt(s.world.seed,s.time)));
-    txt(byId('clock'),String((6+Math.floor(s.time%DAY/DAY*24))%24).padStart(2,'0')+':00');
+    fillHud(s);fillAlerts(s);syncButtons();showSeason(s);syncQuick();feed(s,t,actions.focusTile);
+    txt(byId('weather'),t(showers(s.time)?'rain':weatherAt(s.world.seed,s.time)==='clouds'?'clouds':'clear'));
+    byId('clock').hidden=true;
     const trip=byId('trip-count');
     if (trip&&s.expedition?.status==='travel') txt(trip,t('travelTime',{n:Math.ceil(s.expedition.end-s.time)}));
-    if (panel==='stats' && now>=nextStats && !sheet.matches(':active')) {refresh();nextStats=now+500;}
+    if(panel==='paper'&&paperSignature!==paperKey(s))refresh();
+    if (panel==='stats' && now>=nextStats && now-lastSheetGesture>550 && !sheet.matches(':active')) {if(statsSignature!==statsKey(s))refresh();nextStats=now+500;}
   }
   function translate() {
     document.documentElement.lang=getState().settings.language;
-    for(const node of document.querySelectorAll('[data-text]')) txt(node,t(node.dataset.text));
-    syncButtons();
+    const arts={menu:'uiMenu',home:'uiSector',quest:'uiAward','close-sheet':'uiClose',
+      undo:'uiUndo',build:'uiBuild',manage:'uiManage','tools-menu':'uiTools'};
+    for(const node of document.querySelectorAll('[data-text]')) {
+      decorateButton(node,arts[node.id]??'uiAction',t(node.dataset.text),['close-sheet','undo','home'].includes(node.id));
+    }
+    syncButtons();syncQuick();
   }
   function bind() {
     byId('brand-ant').getContext('2d').drawImage(icon('worker0',28,24),0,0);
-    byId('menu').onclick=()=>panel==='menu'?close():open('menu');
-    byId('build').onclick=()=>mode?choose(null):panel==='build'?close():open('build');
-    byId('close-sheet').onclick=close;
+    byId('menu').onclick=()=>panel==='menu'?close():open('menu',null,false,true);
+    byId('build').onclick=()=>mode?choose(null):panel==='build'?close():open('build',null,false,true);
+    byId('manage').onclick=()=>panel==='manage'?close():open('manage',null,false,true);
+    byId('tools-menu').onclick=()=>panel==='toolsMenu'?close():open('toolsMenu',null,false,true);
+    sheet.addEventListener('pointerdown',()=>{lastSheetGesture=performance.now();},true);
+    sheet.addEventListener('wheel',()=>{lastSheetGesture=performance.now();},{passive:true});
+    byId('close-sheet').onclick=()=>panelBack();
+    window.addEventListener('popstate',changedHistory);
+    for(const item of document.querySelectorAll('[data-quick]'))item.onclick=()=>quickOpen(item.dataset.quick);
     byId('home').onclick=actions.home;
     byId('undo').onclick=()=>act(undoLast(getState()),close);
     byId('pause').onclick=()=>{const st=getState().settings;st.paused=!st.paused;syncButtons();actions.persist();};
     byId('sound').onclick=actions.sound;
     byId('net').onclick=()=>{if(getState().stats.net<0)open('shortage','drops');};
+    // 메뉴·탭에서 연 하위 패널은 닫으면 상위 패널로 돌아간다(스택)
     for(const item of document.querySelectorAll('[data-panel]')) item.onclick=()=>open(item.dataset.panel);
     for(const item of document.querySelectorAll('[data-speed]')) item.onclick=()=>{
       getState().settings.speed=Number(item.dataset.speed);syncButtons();actions.persist();
@@ -315,7 +478,7 @@ export function createUI(getState, actions) {
       if (room) notify(s.quest.kind==='find'?'questFind':'questPhoto',{room:room.type});
     };
   }
-  bind();translate();
-  return { notify,update,onTile,translate,closePanels:close,place,open,choose,selection:()=>mode,
+  bind();installPressedButtons();translate();syncQuick();
+  return { notify,update,animate:reel.animate,onTile,translate,closePanels:close,place,open:(key)=>open(key,null,false,true),choose,selection:()=>mode,
     isBuilding:()=>Boolean(mode), autoPanel:(key)=>open(key,null,true) };
 }

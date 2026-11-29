@@ -1,3 +1,6 @@
+import { float, feedbackText, detectShortage } from './feedback.js';
+import { roomSpot } from './world.js';
+import { jarBonus, winterRate, ecologicalOutput } from './ecology.js';
 import { EGG_TIME, OFFLINE_CAP, GOODS, TIERS, ERAS, ROOMS, clamp } from './config.js';
 
 import { relicEffect, synergy, siloFactor, productionPay, tradeFactor } from './expansion.js';
@@ -5,7 +8,7 @@ import { relicEffect, synergy, siloFactor, productionPay, tradeFactor } from './
 export const built = (room) => room.state !== 'blueprint';
 export const totalLevel = (world, type) => world.rooms.reduce((n, r) => n + (r.type === type && built(r) ? r.level : 0), 0);
 export const emptyStock = () => Object.fromEntries(Object.keys(GOODS).map((key) => [key, 0]));
-export const storageLimit = (world) => 300 + 200 * totalLevel(world, 'store');
+export const storageLimit = (world) => Math.floor((300+200*totalLevel(world,'store'))*(1+jarBonus(world.jarLevel)));
 export const growthRate = (world) => 1 + 0.15 * world.rooms.reduce((n,r)=>n+(r.type==='nursery'&&built(r)&&r.mode!=='idle'?r.level:0),0);
 export const eggInterval = () => EGG_TIME;
 export const upgradeCost = (room) => ({ timber: 3 * room.level, brick: 2 * room.level, drops: 20 * room.level ** 2 });
@@ -16,10 +19,10 @@ export const capacityFor = (world, tier) => (tier === 1 ? 10 : 0) + world.rooms.
 export const capacity = (world) => [1, 2, 3].reduce((n, tier) => n + capacityFor(world, tier), 0);
 export const canPay = (state, cost) => Object.entries(cost).every(([key,n]) => (key === 'drops' ? state.drops : state.stock[key]) >= n);
 
-export function pay(state, cost) {
+export function pay(state, cost, {quiet=false}={}) {
   if (!canPay(state, cost)) return false;
   for (const [key, n] of Object.entries(cost)) {
-    if (key === 'drops') state.drops -= n;
+    if (key === 'drops') {state.drops-=n;if(n>0&&!quiet)float(state,null,'−'+n,'cost');}
     else state.stock[key] -= n;
   }
   return true;
@@ -49,6 +52,7 @@ export function upgrade(state, room) {
   if (room.level >= 5) return 'maxLevel';
   if (!pay(state, upgradeCost(room))) return 'materials';
   room.level++;
+  room.flashUntil = state.time + 0.22;
   return 'upgraded';
 }
 
@@ -61,6 +65,8 @@ export function promote(state, room) {
   cost.drops += 30;
   if (!pay(state, cost)) return 'materials';
   room.type = target;
+  room.flashUntil = state.time + 0.24;
+  float(state,roomSpot(room),feedbackText(state,'fxPromoted'),'work');
   for (const ant of state.ants) {
     if (ant.home !== room.id) continue;
     ant.tier = ROOMS[target].tier;
@@ -109,14 +115,18 @@ function processRooms(state, dt, production, consumption, idle) {
     const multiplier = (productionFactor(state) + synergy(state.world,room).speed +
       relicEffect(state,'roomSpeed',room.id) + silo) * (room.mode==='overtime' ? 1.5 : 1);
     const factor = work * room.level * multiplier;
+    const eco=ecologicalOutput(state,room);
     const rate = 60 / recipe.seconds;
     for (const [key, n] of Object.entries(recipe.input)) consumption[key] += room.mode==='idle' ? 0 : n * rate * room.level * multiplier;
-    for (const [key, n] of Object.entries(recipe.output)) production[key] += n * rate * factor;
+    for (const [key, n] of Object.entries(recipe.output)) production[key] += n * rate * factor * eco;
     if (!factor) idle.push(room.type);
-    room.work = (room.work ?? 0) + dt * factor;
+    room.work = (room.work ?? 0) + dt * factor * eco;
     while (room.work >= recipe.seconds && productionPay(state,recipe.input) && pay(state, recipe.input)) {
       room.work -= recipe.seconds;
-      for (const [key, n] of Object.entries(recipe.output)) addGood(state, key, n);
+      for (const [key,n] of Object.entries(recipe.output)) {
+        const made=addGood(state,key,n);
+        if(made>0)float(state,roomSpot(room),'+'+made,'income');
+      }
     }
   }
 }
@@ -127,7 +137,7 @@ function consume(state, dt, counts, consumption) {
     const population = counts[tier - 1];
     for (const [key, rate] of Object.entries({ ...info.required, ...info.bonus })) {
       const id = tier + ':' + key;
-      const demand = population * rate;
+      const demand = population * rate * winterRate(state.time);
       consumption[key] += demand;
       const balance = (state.demand[id] ?? 0) + demand * dt / 60;
       let served = state.stock[key] > 0;
@@ -175,6 +185,7 @@ export function produce(state, dt, notify) {
       production[key]=Math.min(6*tradeFactor(state),1.2*totalLevel(state.sector,roomType)*productionFactor(state));
     }
     consume(state, step, counts, consumption);
+    detectShortage(state,production,consumption);
     state.stats = { production, consumption, idle, ...income(state, counts) };
     state.drops = Math.max(0, state.drops + state.stats.net * step / 60);
     assignHomes(state);

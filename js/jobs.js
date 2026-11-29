@@ -1,3 +1,6 @@
+import { badge, float, feedbackPoint, feedbackText } from './feedback.js';
+import { spawnRaid, updateRaid, summon } from './raid.js';
+import { showers } from './ecology.js';
 import { PAPER_PERIOD, EXPEDITION_TIME, SURFACE, ENTRY, ROOMS, index } from './config.js';
 import { noise, roomSpot, burst } from './world.js';
 import { addGood, pay, built } from './economy.js';
@@ -6,26 +9,26 @@ import { RELICS, winRelic, relicEffect, markRaidLoss } from './expansion.js';
 
 export const DESTINATIONS = ['moss', 'shell', 'creek'];
 export const STANCES = ['push', 'salvage'];
-export const newPaper = () => ({ nextAt: PAPER_PERIOD, issue: 0, open: false, trust: 3, buff: null,
+export const newPaper = () => ({ nextAt: PAPER_PERIOD, issue: 0, open: false, trust: 3, buff: null, auto: 'off',
   articles: [], prior: { ants: 8, era: 1, rooms: 1 } });
 export const paperPrice = (state) => state.era === 4 ? 10 : 12;
 
-export function publishPaper(state, mode) {
+export function publishPaper(state, mode, quiet=false) {
   const paper = state.paper;
   if (!paper.open || !['plain', 'edited'].includes(mode)) return 'noIssue';
   if (mode === 'edited') {
     if (!paper.trust) return 'noTrust';
-    if (!pay(state, { drops: paperPrice(state) })) return 'materials';
+    if (!pay(state, { drops: paperPrice(state) }, {quiet})) return 'materials';
     paper.trust--;
   } else paper.trust = Math.min(3, paper.trust + 1);
   paper.buff = mode;
   paper.open = false;
+  delete state.fx.badges.paper;
   return mode === 'edited' ? 'paperEdited' : 'paperPlain';
 }
 
-function updatePaper(state, openPanel) {
+function writeIssue(state) {
   const paper = state.paper;
-  if (state.time + 0.00001 < paper.nextAt) return;
   paper.nextAt = state.time + PAPER_PERIOD;
   paper.issue++;
   paper.open = true;
@@ -41,7 +44,50 @@ function updatePaper(state, openPanel) {
   ];
   paper.prior = { ants: state.ants.length, rooms, era: state.era };
   state.lastEvent = null;
-  openPanel('paper');
+}
+
+function finishIssue(state,{emit,notify,openPanel},skipped=0) {
+  const {paper}=state;
+  if(paper.auto==='off') {
+    badge(state,'paper');
+    float(state,feedbackPoint,feedbackText(state,'fxPaper'),'info');
+    emit('paper');
+    notify('paperArrived',{tile:feedbackPoint});
+    openPanel('paper');
+    if(skipped)notify('paperSkipped',{n:skipped});
+    return;
+  }
+  const attempt=paper.auto==='edit';
+  const edited=attempt&&publishPaper(state,'edited',true)==='paperEdited';
+  if(!edited)publishPaper(state,'plain',true);
+  badge(state,'paper',2);
+  notify(edited?'paperAutoEdited':'paperAutoPlain');
+  if(skipped)notify(attempt&&!edited?'paperSkippedFallback':'paperSkipped',{n:skipped});
+  else if(attempt&&!edited)notify('paperAutoFallback');
+}
+
+export function updatePaper(state, services) {
+  if(state.time+0.00001<state.paper.nextAt)return;
+  writeIssue(state);
+  finishIssue(state,services);
+}
+
+export function resumePaper(state,away,services) {
+  if(!Number.isFinite(away)||away<=0)return;
+  const remaining=state.paper.nextAt-state.time;
+  if(away<remaining) {
+    state.paper.nextAt-=away;
+    return;
+  }
+  const skipped=Math.floor((away-remaining)/PAPER_PERIOD);
+  writeIssue(state);
+  finishIssue(state,services,skipped);
+}
+
+export function setPaperAuto(state, mode, services) {
+  if(!['off','plain','edit'].includes(mode))return;
+  state.paper.auto=mode;
+  if(mode!=='off'&&state.paper.open)finishIssue(state,services);
 }
 
 export function startExpedition(state, destination, stance) {
@@ -61,6 +107,7 @@ function finishExpedition(state, openPanel, notify) {
   const relic = 0.25 + (state.diplomacy.neighbors.some((n)=>n.state==='ally') ? 0.05 : 0) + (trip.stance === 'salvage' ? 0.15 : 0) + (trip.destination === 'shell' ? 0.10 : 0) -
     (trip.destination === 'moss' ? 0.08 : 0);
   trip.status = 'done';
+  state.dna+=2;
   if (roll < risk) {
     const ant = state.ants.find((a) => a.tier === 1) ?? state.ants[0];
     ant.injuredUntil = state.time + 30;
@@ -69,6 +116,7 @@ function finishExpedition(state, openPanel, notify) {
     const keys=Object.keys(RELICS);
     const key=keys[Math.floor(noise(state.world.seed,Math.floor(trip.end*100),752)*keys.length)];
     winRelic(state,key);
+    float(state,feedbackPoint,feedbackText(state,'fxRelic'),'income');
     trip.result={key:'relicFound', relic:key};
   } else {
     const goods = ['timber', 'brick', 'mead'];
@@ -94,6 +142,7 @@ export function startFestival(state) {
 export function answerEmergency(state, mode) {
   const event = state.world.emergency;
   if (!event) return 'noEmergency';
+  if(event.kind==='raid')return summon(state);
   if (mode === 'squad') {
     if (event.kind !== 'mold' || event.resolveAt) return 'noEmergency';
     const squad = state.ants.filter((ant) => ant.tier === 2 && !(ant.injuredUntil > state.time)).slice(0,2);
@@ -102,33 +151,38 @@ export function answerEmergency(state, mode) {
     event.resolveAt = state.time + 6;
     return 'squadSent';
   }
-  if (!relicEffect(state,'guard') && !pay(state, { drops: event.kind === 'mold' ? 8 : 10 })) return 'materials';
+  if (state.genes.acid<3 && !relicEffect(state,'guard') && !pay(state, { drops: event.kind === 'mold' ? 8 : 10 })) return 'materials';
   state.world.emergency = null;
   return 'emergencyDone';
 }
 
-function beginEmergency(state, emit) {
+function beginEmergency(state, emit, notify) {
   const { world, time } = state;
   if (world.emergency || time < world.nextEmergency) return;
   const roll = noise(world.seed, Math.floor(time), 84);
   world.nextEmergency = time + 130 + noise(world.seed, Math.floor(time), 88) * 60;
   const processors = world.rooms.filter((r) => built(r) && ['bakery', 'sawmill', 'kiln', 'brewery', 'workshop'].includes(r.type));
-  if (state.era >= 2 && processors.length && (roll < 0.75 || !world.hadMold)) {
+  if (state.era >= 2 && processors.length && (roll < 0.55*(showers(time)?1.5:1) || !world.hadMold)) {
     const room = processors[Math.floor(roll * processors.length)];
     world.hadMold = true;
     world.emergency = { kind: 'mold', roomId: room.id, tile: roomSpot(room), health: 4, until: time + 45 };
   } else {
-    world.emergency = { kind: 'raid', tile: index(ENTRY, SURFACE - 1), health: 4, until: time + 18 };
+    spawnRaid(state,state.era>=2 && roll>=0.72?'centipede':'aphid');
   }
   state.lastEvent = world.emergency.kind === 'mold' ? 'moldStory' : 'raidStory';
-  emit('hatch');
+  const event=world.emergency;
+  const room=world.rooms.find((r)=>r.id===event.roomId);
+  if(room)notify('mold',{room:room.type,tile:event.tile});
+  else notify('raidEvent',{kind:world.raid.kind==='aphid'?'aphid':'centipedeRaid',tile:event.tile});
+  emit('alert');
 }
 
-function updateEmergency(state, emit) {
-  beginEmergency(state, emit);
+function updateEmergency(state, emit, notify) {
+  beginEmergency(state,emit,notify);
   const { world, time } = state;
   const event = world.emergency;
   if (!event) return;
+  if(event.kind==='raid'){updateRaid(state,notify,emit);return;}
   if (event.health <= 0 || (event.resolveAt && time >= event.resolveAt)) {
     burst(world, event.tile, time, 'hatch');
     world.emergency = null;
@@ -141,17 +195,13 @@ function updateEmergency(state, emit) {
       room.damage = Math.min(2, (room.damage ?? 0) + 1);
       room.damagedUntil = time + 120;
     }
-  } else {
-    const food = world.foods.find((item) => item.amount > 1);
-    if (food) food.amount--;
-    markRaidLoss(state);
   }
   world.emergency = null;
 }
 
 export function updateJobs(state, emit, notify, openPanel) {
-  updateEmergency(state, emit);
-  updatePaper(state, openPanel);
+  updateEmergency(state, emit, notify);
+  updatePaper(state,{emit,notify,openPanel});
   finishExpedition(state, openPanel, notify);
   const messages = ['introBlueprint', 'introStats', 'introPaper'];
   if (state.hint < messages.length && state.time >= [5, 35, 65][state.hint]) {
