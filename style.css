@@ -387,6 +387,9 @@ button[data-switch][aria-pressed="true"]::after { left:22px; background:var(--ac
   /* 시트가 열려 있으면 알림은 시트를 가리지 않게 왼쪽 아래로 내린다(위 규칙보다 뒤에 둔다) */
   .field:has(.sheet:not([hidden])) #toast { left:8px; right:auto; top:auto; bottom:calc(var(--console-h) + 8px);
     transform:none; max-width:min(46%,400px); }
+  /* 재접속 카드가 떠 있을 때도 알림은 카드 아래 왼쪽에 둔다 */
+  .field:has(.return:not([hidden])) #toast { left:8px; right:auto; top:auto; bottom:calc(var(--console-h) + 52px);
+    transform:none; max-width:min(46%,400px); }
   .field-label { font-size:11px; }
 }
 
