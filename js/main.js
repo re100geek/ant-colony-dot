@@ -19,6 +19,8 @@ import { updateJobs, resumePaper, setPaperAuto } from './jobs.js';
 import { updateSector, SECTOR_WIDTH } from './sector.js';
 import { remember, updateExpansion } from './expansion.js';
 import { ripple, confirmStroke } from './feedback.js';
+import { newOnboard, noteDug, updateOnboard } from './onboarding.js';
+import { installDebug } from './debug.js';
 
 const canvas = document.querySelector('#field');
 const stage = canvas.parentElement;
@@ -345,7 +347,7 @@ function simulate(dt) {
   state.time += dt;
   updateAnts(state, dt, navigate, cue);
   const dug=advanceDig(state.world,dt,state.time,cue,jawSpeed(state.genes.jaw));
-  if(dug!==undefined)uncover(state,dug,ui.notify);
+  if(dug!==undefined){noteDug(state);uncover(state,dug,ui.notify);}
   updateSurface(state.world, state.time);
   produce(state, dt, ui.notify);
   updateConstruction(state,cue,ui.notify);
@@ -353,6 +355,7 @@ function simulate(dt) {
   updateJobs(state,cue,ui.notify,ui.autoPanel);
   updateExpansion(state,ui.notify);
   updateEcology(state,ui.notify,cue);
+  if(updateOnboard(state)==='onbDone')ui.notify('onbDone');
   patchTerrain(renderer, state.world, takeChanges(state.world));
 }
 
@@ -466,48 +469,14 @@ if (loaded.reward) ui.notify('offline', loaded.reward, 5000);
 if(loaded.away)resumePaper(state,loaded.away,paperServices());
 persistSoon();
 if (new URLSearchParams(location.search).get('debug') === '1') {
-  window.antColony = {
-    snapshot:()=>structuredClone(state),camera:()=>({...camera}),errors:()=>[...errors],
-    give(good,n) {
-      if (!Number.isFinite(n)) return 0;
-      if(good==='dna'){state.dna=Math.max(0,state.dna+Math.trunc(n));return state.dna;}
-      if (good==='drops') {state.drops=Math.max(0,state.drops+Math.trunc(n));return state.drops;}
-      return Object.hasOwn(GOODS,good)?addGood(state,good,n):0;
-    },
-    openPanel:(name)=>ui.open(name),
-    raid:(kind='aphid',x=16,y=SURFACE-1)=>{
-      spawnRaid(state,kind,index(x,y));
-      return structuredClone(state.world.raid);
-    },
-    rally:()=>rally(state),
-    era:(n)=>{if([1,2,3,4].includes(n))state.era=n;return state.era;},
-    zoom:(scale)=>{if(camera.sizes.includes(scale)){camera.scale=scale;resize();constrainView();}return camera.scale;},
-    soldiers(n=2) {
-      const guards=state.ants.slice(0,n);
-      for(const ant of guards){ant.tier=2;ant.role='soldier';}
-      return guards.map((a)=>a.id);
-    },
-    place(type,x,y) {
-      if(!Number.isInteger(x)||!Number.isInteger(y)||!inside(x,y))return {error:'needsSpace'};
-      return structuredClone(ui.place(type,x,y,true));
-    },
-    carve(x1,y1,x2,y2) {
-      let n=0;
-      for(let y=Math.min(y1,y2);y<=Math.max(y1,y2);y++) for(let x=Math.min(x1,x2);x<=Math.max(x1,x2);x++) {
-        if(!inside(x,y))continue;
-        const tile=index(x,y);
-        if(state.world.tiles[tile]!==OPEN){state.world.tiles[tile]=OPEN;state.world.changes.push(tile);n++;}
-      }
-      state.world.revision++;
-      return n;
-    },
-    tick(seconds) {
-      if(!Number.isFinite(seconds)||seconds<=0)return state.time;
-      let remaining=Math.min(3600,seconds);
-      while(remaining>0.000001){const dt=Math.min(0.05,remaining);simulate(dt);advanceFeedback(state,dt);remaining-=dt;}
-      ui.update(performance.now(),false);
-      return state.time;
-    },
-  };
+  installDebug({
+    getState:()=>state, camera, errors,
+    open:(name)=>ui.open(name), place:(type,x,y)=>ui.place(type,x,y,true),
+    rally:()=>rally(state), spawnRaid:(kind,tile)=>spawnRaid(state,kind,tile),
+    focusTile, spend:(n)=>spend(state,n), queue:(tile)=>queueDig(state.world,tile,state.stock.seed),
+    simulate, feedback:(dt)=>advanceFeedback(state,dt), updateUi:()=>ui.update(performance.now(),false),
+    resize:()=>{resize();constrainView();},
+  });
 }
+
 requestAnimationFrame(frame);

@@ -147,6 +147,9 @@ function restoreLayouts(state,data) {
 
 export function restoreExtras(state,data) {
   state.era=int(data.era,1,4)?data.era:1;
+  const o=data.onboard;
+  if (o && typeof o==='object') state.onboard={step:int(o.step,0,4)?o.step:0,dug:int(o.dug,0,6)?o.dug:0,
+    closed:yes(o.closed),done:yes(o.done),statsOpened:yes(o.statsOpened),celebrateUntil:0};
   for (const key of ['deliveries','hint','questSerial']) if (int(data[key])) state[key]=data[key];
   for (const key of ['festivalUntil','questNextAt']) if (finite(data[key])) state[key]=data[key];
   for (const [tier,needs] of Object.entries(state.satisfaction)) for (const key of Object.keys(needs)) {
@@ -160,7 +163,7 @@ export function restoreExtras(state,data) {
 }
 export function saveExtras(state) {
   const keys=['era','paper','sector','relics','pendingRelic','expedition','diplomacy','quest','questNextAt','questSerial',
-    'snapshots','stamps','post','satisfaction','demand','deliveries','festivalUntil','hint'];
+    'snapshots','stamps','post','satisfaction','demand','deliveries','festivalUntil','hint','onboard'];
   return {...Object.fromEntries(keys.map((k)=>[k,state[k]])),modules:state.world.modules,
     emergency:state.world.emergency,raid:state.world.raid,hadMold:state.world.hadMold};
 }

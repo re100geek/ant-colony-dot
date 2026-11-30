@@ -70,12 +70,12 @@ function drawTile(ctx, world, id) {
     // 타일마다 결정적으로 점·모래알을 흔들어 놓아 8px 격자 반복감을 지운다
     const seed = world.seed;
     const spot = noise(seed, x * 5 + 1, y * 3 + 7);
-    if (spot < 0.42) {
+    if (spot < 0.32) {
       const sx = Math.floor(noise(seed, x * 13 + 3, y * 11 + 5) * TILE);
       const sy = Math.floor(noise(seed, x * 7 + 9, y * 17 + 2) * TILE);
       ctx.fillStyle = palette[layer === 0 ? 4 : layer === 1 ? 6 : layer === 2 ? 8 : 13];
       ctx.fillRect(left + sx, top + sy, 1, 1);
-    } else if (spot > 0.88) {
+    } else if (spot > 0.91) {
       const sx = Math.floor(noise(seed, x * 3 + 6, y * 19 + 4) * TILE);
       ctx.fillStyle = palette[layer === 0 ? 6 : layer === 1 ? 8 : layer === 2 ? 10 : 14];
       ctx.fillRect(left + sx, top + Math.floor(noise(seed, x, y * 23) * TILE), 1, 1);
@@ -90,7 +90,7 @@ function drawTile(ctx, world, id) {
       for (let i = 0; i < TILE; i++) {
         if (noise(world.seed, x * TILE + i, y * 5 + 11) > 0.84) ctx.fillRect(left + i, top + 2, 1, 1);
       }
-    } else if (spot > 0.62 && spot < 0.7) {
+    } else if (spot > 0.64 && spot < 0.69) {
       // 가끔 한 줄 지층선
       ctx.fillStyle = palette[layer === 0 ? 4 : layer === 1 ? 6 : 8];
       ctx.fillRect(left, top + 2 + Math.floor(noise(seed, x * 2, y) * 4), TILE, 1);
@@ -194,7 +194,7 @@ function paintBackdrop(renderer, world) {
   }
   let state = 0x85ebca6b;
   const roll = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const specks = Math.round(backdrop.width * (bottom - top) / 150);
+  const specks = Math.round(backdrop.width * (bottom - top) / 210);
   for (let i = 0; i < specks; i++) {
     const x = Math.floor(roll() * backdrop.width);
     const y = top + Math.floor(roll() * (bottom - top));
@@ -288,7 +288,7 @@ export function constrain(renderer, camera, insetTop = 0, insetBottom = 0) {
   const bandTop = clamp(insetTop / scale, 0, height);
   const bandBottom = Math.max(bandTop, height - insetBottom / scale);
   const band = bandBottom - bandTop;
-  camera.y = band >= h ? -(bandTop + (band - h) / 2) : clamp(camera.y, bandBottom - h, -bandTop);
+  camera.y = band >= h ? -(bandTop + (band - h) / 2) : clamp(camera.y, -bandTop, h - bandBottom);
   if (!Number.isFinite(camera.x)) camera.x = 0;
   if (!Number.isFinite(camera.y)) camera.y = 0;
   if (!Number.isFinite(camera.scale) || camera.scale <= 0) camera.scale = 2;
@@ -359,8 +359,8 @@ function drawAnts(ctx, state) {
     const slot = overlap.get(ant.tile) ?? 0;
     overlap.set(ant.tile, slot + 1);
     const charge=ant.chargeUntil>state.time?(ant.chargeUntil-state.time>0.09?2:1):0;
-    const x = fromX+Math.round((nextX-fromX)*ant.progress)+[0,1,-1][slot%3]+charge*(ant.chargeX??0);
-    const y = fromY+Math.round((nextY-fromY)*ant.progress)+[0,-1,1][slot%3]+charge*(ant.chargeY??0);
+    const x = fromX+Math.round((nextX-fromX)*ant.progress)+[[0,0],[1,-1],[-1,1],[2,0],[-2,0],[0,2]][slot%6][0]+charge*(ant.chargeX??0);
+    const y = fromY+Math.round((nextY-fromY)*ant.progress)+[[0,0],[1,-1],[-1,1],[2,0],[-2,0],[0,2]][slot%6][1]+charge*(ant.chargeY??0);
     const pose = ((Math.floor(ant.walk / STRIDE) % 4) + 4) % 4;
     drawSprite(ctx, ant.role + pose, x - 4, y - (ant.role === 'worker' ? 3 : 4), ant.facing < 0);
     // 계급 표시: 병정은 머리 위 금색 눈금, 3계급은 두 칸
@@ -374,6 +374,34 @@ function drawAnts(ctx, state) {
   }
 }
 
+function drawRaid(ctx,state) {
+  const raid=state.world.raid;
+  if(!raid||!Number.isFinite(raid.tile))return;
+  const {time}=state;
+  const [x,y]=center(raid.tile);
+  const kind=raid.kind==='centipede'?'Centipede':'Aphid';
+  const flashing=raid.stunUntil>time;
+  const art='raid'+(flashing?'White':'')+kind;
+  // 발밑 그림자와 1px 먹선 외곽으로 나무·개미 무리 속에서도 침입자가 구분되게
+  ctx.fillStyle=palette[0];
+  ctx.globalAlpha=.45;ctx.fillRect(x-6,y+4,12,2);ctx.globalAlpha=1;
+  for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]) drawSprite(ctx,art,x-9+dx,y-15+dy,false,2,true);
+  drawSprite(ctx,art,x-9,y-15,false,2);
+  // 침입자 타일 모서리 표시 — 개미 무리에 묻혀도 위치가 보이게
+  const left=column(raid.tile)*TILE, top=row(raid.tile)*TILE;
+  if(Math.floor(time*4)%2) {
+    ctx.fillStyle=palette[22];
+    for(const [dx,dy,sx,sy] of [[-1,-1,1,1],[8,-1,-1,1],[-1,8,1,-1],[8,8,-1,-1]]) {
+      ctx.fillRect(left+dx,top+dy,3,1);ctx.fillRect(left+dx+(sx<0?-2:0),top+dy,1,3);
+    }
+  }
+  // 타격 순간: 픽셀 타격점을 둘러 4방향 흰 점이 튀어 전투가 보이게
+  if(Number.isFinite(raid.damageAt)&&time-raid.damageAt<0.18) {
+    ctx.fillStyle=palette[11];
+    for(const [dx,dy] of [[-10,-16],[9,-17],[-11,-6],[10,-5]]) ctx.fillRect(x+dx,y+dy,1,1);
+  }
+}
+
 function drawActivity(ctx, state, visualTime) {
   const { world, time } = state;
   for (const food of world.foods) {
@@ -382,19 +410,7 @@ function drawActivity(ctx, state, visualTime) {
     if (food.priority > time) drawSprite(ctx, 'flag', x - 2, y - 9 - Math.floor(time * 4) % 2);
   }
   if(world.raid&&Number.isFinite(world.raid.tile)) {
-    const raid=world.raid;
-    const [x,y]=center(raid.tile);
-    const kind=raid.kind==='centipede'?'Centipede':'Aphid';
-    const flashing=raid.stunUntil>time;
-    // 발밑 그림자·어두운 조각으로 나무·풀 배경에서도 침입자 실루엣이 살아나게
-    ctx.fillStyle=palette[0];
-    ctx.globalAlpha=.45;ctx.fillRect(x-5,y+3,10,2);ctx.globalAlpha=1;
-    drawSprite(ctx,'raid'+(flashing?'White':'')+kind,x-(raid.kind==='centipede'?5:4),y-8);
-    // 타격 순간: 픽셀 타격점을 둘러싸 4방향 흰 점이 튀어 전투가 보이게
-    if(Number.isFinite(raid.damageAt)&&time-raid.damageAt<0.18) {
-      ctx.fillStyle=palette[11];
-      for(const [dx,dy] of [[-7,-9],[6,-10],[-8,-3],[7,-2]]) ctx.fillRect(x+dx,y+dy,1,1);
-    }
+    // 침입자는 개미들 위에 따로 그린다(drawRaid) — 무리에 묻히지 않게
   }
   for (const job of world.jobs) {
     const [x, y] = center(job.tile);
@@ -514,7 +530,23 @@ function drawEcology(ctx,state,view) {
       const [x,y]=center(tile);
       const frame=Math.floor(time*4)%2;
       const art=concealed?'deepOutline':event.kind+frame;
-      drawSprite(ctx,art,x-3,y-3);
+      // 물웅덩이(여러 칸)는 타일 크기로, 호박·지네 둥지(한 칸)는 2배로 그려 발견물이 묻히지 않게
+      if(concealed||event.cells) drawSprite(ctx,art,x-3,y-3);
+      else drawSprite(ctx,art,x-6,y-6,false,2);
+    }
+    if(event.kind==='centipede'&&!concealed) {
+      const [x,y]=center(event.tile);
+      const left=event.fightUntil?Math.max(0,event.fightUntil-time):0;
+      // 6초 전투의 남은 시간을 6칸 눈금으로 — 진행 중임을 화면에서 바로 알 수 있게
+      const lit=event.fightUntil?Math.ceil(left):0;
+      for(let i=0;i<6;i++) {
+        ctx.fillStyle=palette[i<lit?10:2];
+        ctx.fillRect(x-9+i*3,y-13,2,2);
+      }
+      if(event.fightUntil&&Math.floor(time*3)%2) {
+        ctx.fillStyle=palette[22];
+        ctx.fillRect(x-9,y-13,1,1);ctx.fillRect(x+8,y-13,1,1);
+      }
     }
   }
 }
@@ -539,7 +571,9 @@ function raidHUD(ctx,state,camera) {
   const s=Math.max(2,camera.scale);
   const w=7*s,h=2*s+1;
   const x=(wx-Math.round(camera.x))*camera.scale;
-  const y=(wy-11-Math.round(camera.y))*camera.scale;
+  // 입구(지표)처럼 화면 위쪽에 붙은 침입자는 체력 바를 머리 위가 아니라 발밑에 그린다(HUD에 가려지지 않게)
+  const yOff=row(raid.tile)>8?-22:6;
+  const y=(wy+yOff-Math.round(camera.y))*camera.scale;
   const ratio=clamp(raid.hp/raid.maxHp,0,1);
   ctx.fillStyle=palette[0];ctx.fillRect(x-Math.round(w/2)-1,y-1,w+2,h+2);
   ctx.fillStyle=palette[3];ctx.fillRect(x-Math.round(w/2),y,w,h);
@@ -570,6 +604,7 @@ export function render(renderer, state, camera, visualTime, preview) {
   drawActivity(ctx, state, visualTime);
   drawExtras(ctx,state,preview);
   drawAnts(ctx, state);
+  drawRaid(ctx, state);
   drawWeather(ctx,state,view);
   blueprintGuides(ctx,state,visualTime);
   drawGuides(ctx,state,preview,visualTime);

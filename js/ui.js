@@ -12,6 +12,7 @@ import { weatherAt } from './render.js';
 import { RELICS, captureStamp, applyStamp, promoteAll, finishAll, moveRoom, demolish, remember,
   undoLast, placeSilo, removeSilo, siloTarget, completeQuest } from './expansion.js';
 import { strings } from './locale.js';
+import { ONBOARD_STEPS, onboardVisible } from './onboarding.js';
 import { el, button, icon, diplomacyPanel, expeditionPanel, paperPanel, postPanel, relicPanel,
   decorateButton, roomDetails, roomTitle, statsPanel, shortagePanel } from './ui-panels.js';
 
@@ -29,7 +30,7 @@ export function createUI(getState, actions) {
   const panelStack=[];
   let leavingHistory=false, quick=null;
   const quickArt={paper:'quickPaper',post:'quickTrade',album:'quickCamera',stamps:'quickStamp',stats:'quickStats'};
-  let alertSignature='',sectorSignature='',lastSheetGesture=0,statsSignature='',paperSignature='';
+  let alertSignature='',sectorSignature='',lastSheetGesture=0,statsSignature='',paperSignature='',goalSignature='',dipSignature='',nextDip=0;
   const language=()=>getState().settings.language==='ko'?0:1;
   const name=(table,key)=>table[key]?.[language()]??'';
   const good=(key)=>GOODS[key]?.[language()===0?'ko':'en']??'';
@@ -110,6 +111,7 @@ export function createUI(getState, actions) {
     content.replaceChildren();
     if(panel==='stats')statsSignature=statsKey(s);
     if(panel==='paper')paperSignature=paperKey(s);
+    if(panel==='diplomacy')dipSignature=dipKey(s);
     if (plans[panel]) plans[panel](api,target);
     else if (panel==='room') showRoom(api,target);
     else if (panel==='build') showBuild(api);
@@ -327,9 +329,9 @@ export function createUI(getState, actions) {
     hudChip(byId('net'),'resDrops',t('drops'),String(Math.floor(s.drops)),
       (net>=0?'+':'−')+Math.abs(net).toFixed(1)+t('perMinute'),net>=0?'positive':'negative');
     byId('net').title=t('drops');
-    hudGoods(byId('materials'),[['resTimber',t('hudTimber'),s.stock.timber],['resBrick',t('hudBrick'),s.stock.brick]]);
-    hudGoods(byId('inhabitants'),[['resAnt',t('ants'),s.ants.length,[a,b,c].join('·')],
-      ['resSeed',t('hudSeed'),s.stock.seed],['resBread',t('hudBread'),s.stock.bread]]);
+    hudGoods(byId('materials'),[['resTimber',t('hudTimber'),s.stock.timber,undefined,'timber'],['resBrick',t('hudBrick'),s.stock.brick,undefined,'brick']]);
+    hudGoods(byId('inhabitants'),[['resAnt',t('ants'),s.ants.length,[a,b,c].join('/')],
+      ['resSeed',t('hudSeed'),s.stock.seed,undefined,'seed'],['resBread',t('hudBread'),s.stock.bread,undefined,'bread']]);
     const eggs=s.young.filter((y)=>y.age<60).length;
     byId('inhabitants').title=t('ants')+' '+s.ants.length+' · '+good('seed')+' '+s.stock.seed+
       ' · '+good('bread')+' '+s.stock.bread+' · '+t('eggs')+' '+eggs;
@@ -364,7 +366,7 @@ export function createUI(getState, actions) {
     parent.dataset.sign=sign;
   }
   function hudGoods(parent,values) {
-    for(const [i,[art,label,value,sub]] of values.entries()) {
+    for(const [i,[art,label,value,sub,key]] of values.entries()) {
       let chip=parent.children[i];
       if(!chip||chip.dataset.art!==art) {
         chip=el('span',undefined,'hud-resource');
@@ -374,6 +376,9 @@ export function createUI(getState, actions) {
         parent.children[i]?.remove();
         parent.insertBefore(chip,parent.children[i]??null);
       }
+      // 수치를 누르면 그 물품의 부족분·생산방 바로가기가 열린다
+      if(key){chip.dataset.good=key;chip.setAttribute('role','button');chip.tabIndex=0;chip.title=getState().settings.language==='ko'?'부족분 보기':'Shortage details';}
+      else {delete chip.dataset.good;chip.removeAttribute('role');chip.removeAttribute('tabindex');chip.removeAttribute('title');}
       txt(chip.querySelector('.hud-label'),label);
       flashDelta(chip,chip.querySelector('.hud-value'),String(value));
       if(sub!==undefined&&chip.lastElementChild?.classList.contains('tier-counts'))
@@ -394,6 +399,19 @@ export function createUI(getState, actions) {
     reserve.hidden=s.season!=='winter';
     if(!reserve.hidden)txt(reserve,t('winterStock',{n:s.foodDays.toFixed(1)}));
   }
+  function alertPips(raid) {
+    const wrap=el('span',undefined,'alert-hp');
+    const total=6;
+    const filled=Math.max(0,Math.min(total,Math.round(raid.hp/Math.max(1,raid.maxHp)*total)));
+    for(let i=0;i<total;i++) {
+      const pip=el('i');
+      if(i<filled)pip.dataset.on='true';
+      wrap.append(pip);
+    }
+    // 눈금만으로는 남은 체력이 안 읽혀 함께 숫자로 적는다
+    wrap.append(el('small',Math.max(0,Math.round(raid.hp))+'/'+Math.round(raid.maxHp),'alert-hp-num'));
+    return wrap;
+  }
   function fillAlerts(s) {
     const event=s.world.emergency;
     const bar=byId('emergency'), out=byId('outpost'), sector=actions.inSector();
@@ -403,13 +421,14 @@ export function createUI(getState, actions) {
     byId('flash').hidden=!(s.flashUntil>s.time);
     const raid=s.world.raid;
     const hasGuard=raid&&nearestSoldiers(s).length>0;
-    const code=String(language())+JSON.stringify(event&&[event.kind,event.roomId,event.resolveAt,raid?.kind,hasGuard,s.genes.acid]);
+    // 체력도 서명에 넣어 침입자 HP 변화가 경보 바 눈금에 즉시 반영되게
+    const code=String(language())+JSON.stringify(event&&[event.kind,event.roomId,event.resolveAt,raid?.kind,raid?.hp,raid?.maxHp,hasGuard,s.genes.acid]);
     if (code!==alertSignature) {
       alertSignature=code;bar.replaceChildren();
       if (raid) {
-        bar.append(el('b',t(raid.kind==='aphid'?'aphid':'centipedeRaid')),
+        bar.append(el('b',t(raid.kind==='aphid'?'aphid':'centipedeRaid')),alertPips(raid),
           pair('raidRally',()=>act(rally(s)),'raid-rally'));
-        if(!hasGuard)bar.append(button(t('raidSupport')+' · 10',()=>act(summon(s)),'raid-support'));
+        if(!hasGuard)bar.append(button(t('raidSupportShort')+' · 10',()=>act(summon(s)),'raid-support'));
       } else if (event) {
         const room=s.world.rooms.find((r)=>r.id===event.roomId);
         bar.append(el('b',t(event.kind,{room:room?t(room.type):''})),
@@ -426,7 +445,37 @@ export function createUI(getState, actions) {
     }
   }
 
+  // 첫 3분 목표 배너: 단계 하나에 원탭 행동 하나만 둔다
+  function fillGoal(s) {
+    const node=byId('goal');
+    const show=onboardVisible(s);
+    node.hidden=!show;
+    if(!show){goalSignature='';return;}
+    const o=s.onboard;
+    if(o.step===3&&panel==='stats')o.statsOpened=true;
+    const celebrating=o.celebrateUntil>s.time&&o.step>0&&!o.done;
+    const step=Math.min(ONBOARD_STEPS.length-1,celebrating?o.step-1:o.step);
+    const signature=[language(),step,celebrating,o.step,mode?.kind??''].join(':');
+    if(signature===goalSignature)return;
+    goalSignature=signature;
+    const key=ONBOARD_STEPS[step];
+    const runs={0:()=>notify('onbDigHint'),1:()=>choose({kind:'place',type:'mushroom'}),
+      2:()=>choose({kind:'place',type:'store'}),3:()=>open('stats')};
+    const count=el('span',t('onbCount',{i:step+1,n:ONBOARD_STEPS.length}),'goal-step');
+    const text=el('b',t(celebrating?'onbDone':key));
+    const act=button(t(celebrating?'onbDone':key+'Act'),runs[step],'goal-'+key);
+    act.disabled=Boolean(celebrating);    const close=button('',()=>{o.closed=true;actions.persist();node.hidden=true;},'goal-close');
+    decorateButton(close,'uiClose',t('onbClose'),true);
+    close.classList.add('goal-close');
+    node.dataset.step=String(step);
+    node.dataset.done=String(Boolean(celebrating));
+    node.replaceChildren(count,text,act,close);
+  }
+
   const paperKey=(s)=>[s.paper.issue,s.paper.open,s.paper.auto,s.paper.trust,s.era].join(':');
+  // 외교 패널은 호감도·지분·대기 시간이 바뀌면 다시 그려 버튼 잠금이 낡지 않게 한다
+  const dipKey=(s)=>JSON.stringify(s.diplomacy.neighbors.map((n)=>[n.favor,n.stake,n.state,
+    Math.ceil(Math.max(0,(n.stake>=100?n.dealAt:n.cooldownAt)-s.time))]));
   function statsKey(s) {
     return JSON.stringify([yearAt(s.time),s.stats,s.stock,s.world.pavedCount,s.paper.buff,s.post.rate]);
   }
@@ -437,13 +486,14 @@ export function createUI(getState, actions) {
     if (reset&&armed&&now>=armed) {armed=0;decorateButton(reset,'uiAction',t('reset'));}
     if (!s.world.emergency&&deferred) {const key=deferred;deferred=null;if(key!=='paper'||s.paper.open)open(key);}
     document.querySelector('.shell').classList.toggle('observing',observing&&!panel&&!mode);
-    fillHud(s);fillAlerts(s);syncButtons();showSeason(s);syncQuick();feed(s,t,actions.focusTile);
+    fillHud(s);fillAlerts(s);fillGoal(s);syncButtons();showSeason(s);syncQuick();feed(s,t,actions.focusTile);
     txt(byId('weather'),t(showers(s.time)?'rain':weatherAt(s.world.seed,s.time)==='clouds'?'clouds':'clear'));
     byId('clock').hidden=true;
     const trip=byId('trip-count');
     if (trip&&s.expedition?.status==='travel') txt(trip,t('travelTime',{n:Math.ceil(s.expedition.end-s.time)}));
     if(panel==='paper'&&paperSignature!==paperKey(s))refresh();
     if (panel==='stats' && now>=nextStats && now-lastSheetGesture>550 && !sheet.matches(':active')) {if(statsSignature!==statsKey(s))refresh();nextStats=now+500;}
+    if (panel==='diplomacy' && now>=nextDip && now-lastSheetGesture>550 && !sheet.matches(':active')) {if(dipSignature!==dipKey(s))refresh();nextDip=now+500;}
   }
   function translate() {
     document.documentElement.lang=getState().settings.language;
@@ -470,6 +520,12 @@ export function createUI(getState, actions) {
     byId('pause').onclick=()=>{const st=getState().settings;st.paused=!st.paused;syncButtons();actions.persist();};
     byId('sound').onclick=actions.sound;
     byId('net').onclick=()=>{if(getState().stats.net<0)open('shortage','drops');};
+    for(const group of ['materials','inhabitants']) {
+      const node=byId(group);
+      const pick=(event)=>{const chip=event.target.closest('.hud-resource');const key=chip?.dataset.good;if(key)open('shortage',key);};
+      node.addEventListener('click',pick);
+      node.addEventListener('keydown',(event)=>{if(event.key==='Enter'||event.key===' ')pick(event);});
+    }
     // 메뉴·탭에서 연 하위 패널은 닫으면 상위 패널로 돌아간다(스택)
     for(const item of document.querySelectorAll('[data-panel]')) item.onclick=()=>open(item.dataset.panel);
     for(const item of document.querySelectorAll('[data-speed]')) item.onclick=()=>{

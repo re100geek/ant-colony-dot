@@ -109,16 +109,32 @@ export function statsPanel(api) {
 
 export function shortagePanel(api,key) {
   const {s,t,good,content,choose,actions,close,open}=api;
-  if (key==='drops') {content.append(block(t('reduceUpkeep')));return;}
+  const goRoom=(room)=>{close();actions.focus(room);open('room',room);};
+  if (key==='drops') {
+    // 유지비가 큰 방부터 보여 주어 휴업 대상을 바로 찾게 한다
+    content.append(block(t('reduceUpkeep')));
+    const heavy=[...s.world.rooms].filter((r)=>r.type!=='queen'&&r.mode!=='idle'&&ROOMS[r.type].upkeep>0)
+      .sort((a,b)=>ROOMS[b.type].upkeep*(b.mode==='overtime'?1.2:1)-ROOMS[a.type].upkeep*(a.mode==='overtime'?1.2:1)).slice(0,3);
+    if(!heavy.length) content.append(block(t('noIdle')));
+    for(const room of heavy) {
+      const b=button(t(room.type)+' · '+t('upkeep')+' '+fmt(ROOMS[room.type].upkeep*(room.mode==='overtime'?1.2:1))+t('perMinute'),
+        ()=>goRoom(room),'upkeep-'+room.id);
+      content.append(b);
+    }
+    return;
+  }
   const deficit=s.stats.consumption[key]-s.stats.production[key];
-  content.append(block(good(key)+' · '+t('production')+' '+signed(-deficit)+t('perMinute')));
+  content.append(block(good(key)+' · '+(deficit>0.001?t('production')+' '+signed(-deficit)+t('perMinute'):t('enoughGood'))));
+  const makers=s.world.rooms.filter((r)=>!blueprint(r)&&r.type!=='queen'&&ROOMS[r.type].recipe?.output[key])
+    .sort((a,b)=>actions.distance(a)-actions.distance(b)).slice(0,2);
+  for(const room of makers) {
+    const b=button(t('findProducer')+' · '+t(room.type)+' '+t('level',{n:room.level}),()=>goRoom(room),'find-'+room.id);
+    content.append(b);
+  }
   const kind=producers(s,key)[0]?.[0];
-  const room=s.world.rooms.filter((r)=>!blueprint(r)&&ROOMS[r.type].recipe?.output[key])
-    .sort((a,b)=>actions.distance(a)-actions.distance(b))[0];
-  const build=button(t('buildProducer'),()=>choose({kind:'place',type:kind}),'build-producer');
-  const locate=button(t('findProducer'),()=>{close();actions.focus(room);open('room',room);},'find-producer');
-  build.disabled=!kind;locate.disabled=!room;
-  content.append(build,locate);
+  const build=button(t('buildProducer')+(kind?' · '+t(kind):''),()=>choose({kind:'place',type:kind}),'build-producer');
+  build.disabled=!kind;
+  content.append(build);
 }
 
 function effectText(t, effects) {
@@ -148,10 +164,16 @@ export function diplomacyPanel(api) {
     const label=name(NEIGHBORS,n.key);
     item.append(el('h3',label+' · '+t(n.state)),el('p',t('favor')+' '+n.favor+' · '+ '■'.repeat(n.stake/20)+'□'.repeat(5-n.stake/20)),
       fillProgress(n.favor,100,'relation'));
+    // 다음 지분의 호감도 조건과 대기 시간을 먼저 보여 주어 헛탭을 줄인다
+    const need=20+20*(n.stake/20);
+    const actWait=Math.max(0,Math.ceil(n.cooldownAt-s.time));
+    if(!n.absorbed&&n.favor<need) item.append(el('p',t('favorNeed',{n:need}),'block'));
+    else if(!n.absorbed&&actWait>0) item.append(el('p',t('cooldownLeft',{n:actWait}),'block'));
     const controls=bundle();
     for (const [key,cost] of [['gift',10],['exchange',3],['contract',6],['stake',40*(1+n.stake/20)]]) {
       const b=button(t(key)+' '+cost,()=>act(dipAction(s,n,key),redo,{neighbor:label}),key);
-      b.disabled=n.absorbed;controls.append(b);
+      b.disabled=n.absorbed||actWait>0||(key==='stake'&&n.favor<need);
+      controls.append(b);
     }
     item.append(controls);content.append(item);
   }
@@ -178,18 +200,23 @@ function paperModeControls({s,t,actions,redo}) {
 }
 export function paperPanel(api) {
   const {s,t,content,act,good,close}=api;
-  content.append(paperModeControls(api),icon('paperIcon',36,26,2),block(t('yearLabel',{n:yearAt(s.time)})));
+  content.append(paperModeControls(api));
   if (!s.paper.issue) {content.append(block(t('noIssue')));return;}
   if (!s.paper.open)content.append(block(t(s.paper.buff==='edited'?'paperPublishedEdit':'paperPublishedPlain')));
-  for (const a of s.paper.articles) content.append(block(t(a.key,{good:good(a.good),n:a.ants,m:a.rooms,era:t('era'+(a.era??s.era))})));
-  content.append(block(t('trust',{n:s.paper.trust})));
-  if (!s.paper.open)return;
-  for (const [mode,key] of [['plain','paperPublish'],['edited','paperEdit']]) {
-    content.append(button(t(key)+(mode==='edited'?' · '+paperPrice(s):''),()=>{
-      const result=publishPaper(s,mode);
-      act(result,result.startsWith('paper')?close:undefined);
-    },mode));
+  // 발행 선택을 기사보다 위에 둔다 — 작은 가로 화면에서 스크롤 없이 바로 고를 수 있게
+  if (s.paper.open) {
+    const picks=bundle('actions');
+    for (const [mode,key] of [['plain','paperPublish'],['edited','paperEdit']]) {
+      picks.append(button(t(key)+(mode==='edited'?' · '+paperPrice(s):''),()=>{
+        const result=publishPaper(s,mode);
+        act(result,result.startsWith('paper')?close:undefined);
+      },mode));
+    }
+    content.append(picks,block(t('trust',{n:s.paper.trust})));
   }
+  content.append(icon('paperIcon',36,26,2),block(t('yearLabel',{n:yearAt(s.time)})));
+  for (const a of s.paper.articles) content.append(block(t(a.key,{good:good(a.good),n:a.ants,m:a.rooms,era:t('era'+(a.era??s.era))})));
+  if (!s.paper.open)return;
 }
 export function expeditionPanel(api) {
   const {s,t,content,redo,act,open,choice,good,name,close}=api;

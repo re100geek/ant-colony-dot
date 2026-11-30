@@ -45,7 +45,7 @@ export function trailPanel({s,t,content,choose,act,redo}) {
 }
 
 export function createReel() {
-  let play=false,index=0,step=0,canvas=null,metadata,bar,toggle,getState,t;
+  let play=false,index=0,step=0,canvas=null,metadata,counter,bar,toggle,scrub,getState,t;
   let cached=null,lastFrame=null;
   function draw() {
     if(!canvas?.isConnected)return;
@@ -65,27 +65,40 @@ export function createReel() {
     for(const r of frame.rooms) {
       ctx.fillStyle=palette[9+Object.keys(ROOMS).indexOf(r.type)%8];
       ctx.fillRect(r.x,r.y,3,2);
+      // 방 테두리 1px — 지형색 위에서도 방이 뭉개지지 않게
+      ctx.fillStyle=palette[0];
+      ctx.fillRect(r.x,r.y,3,1);ctx.fillRect(r.x,r.y+1,1,1);
     }
     metadata.textContent=t('reelFrame',{n:frame.ants,era:t('era'+frame.era)});
+    if(counter)counter.textContent=t('reelCounter',{i:index+1,n:frames.length,day:Math.floor(frame.at/144)+1});
     bar.max=Math.max(1,frames.length-1);bar.value=index;
+    if(scrub)scrub.value=index;
   }
   const rowSoil=(row)=>row<7?23:row<15?5:row<25?6:14;
   function show(api) {
     const { s,content }=api;
     t=api.t;getState=()=>s;
-    play=false;index=0;cached=null;
-    metadata=el('p',t('reelEmpty'),'count');
+    play=false;index=0;cached=null;lastFrame=null;
+    metadata=el('p',t('reelEmpty'),'reel-meta');
+    counter=el('p','','reel-count');
     canvas=el('canvas',undefined,'colony-reel');canvas.width=COLS;canvas.height=ROWS;
     canvas.setAttribute('aria-label',t('timeline'));
-    bar=el('progress');bar.value=0;
+    bar=el('progress');bar.value=0;bar.hidden=true;
+    const side=el('div',undefined,'reel-side');
+    side.append(counter,metadata,el('p',t('reelRange',{n:yearAt(s.timeline[0]?.at??0)}),'reel-note'));
+    const stage=el('div',undefined,'reel-stage');
+    stage.append(canvas,side);
     toggle=button(t('reelPlay'),()=>{play=!play;toggle.setAttribute('aria-pressed',play);
-      toggle.querySelector('.button-label').textContent=t(play?'reelPause':'reelPlay');step=0;},'reel-play');
+      toggle.querySelector('.button-label').textContent=t(play?'reelPause':'reelPlay');step=0;draw();},'reel-play');
     toggle.disabled=!s.timeline.length;
-    const scrub=el('input');scrub.type='range';scrub.min=0;scrub.max=Math.max(0,s.timeline.length-1);scrub.value=0;
+    scrub=el('input',undefined,'reel-seek');scrub.type='range';
+    scrub.min=0;scrub.max=Math.max(0,s.timeline.length-1);scrub.value=0;
     scrub.setAttribute('aria-label',t('reelSeek'));
     scrub.oninput=()=>{index=Number(scrub.value);draw();};
-    const firstYear=yearAt(s.timeline[0]?.at??0);
-    content.append(metadata,canvas,bar,scrub,el('p',t('reelRange',{n:firstYear}),'count'),toggle);
+    // 재생·스크럽을 한 줄에 두어 844×390 시트에서도 스크롤 없이 보이게
+    const controls=el('div',undefined,'reel-controls');
+    controls.append(toggle,scrub);
+    content.append(stage,controls,bar);
     if(s.timeline.length<5)content.append(el('p',t('reelShort'),'block'));
     draw();
   }

@@ -9,6 +9,7 @@ import { createSector } from './sector.js';
 import { newPaper } from './jobs.js';
 import { newDiplomacy, newPost, defaultStamps } from './expansion.js';
 import { saveExtras, restoreExtras, restoreRoomExtra } from './save-extras.js';
+import { newOnboard } from './onboarding.js';
 
 export const SAVE_KEY = 'antColonyDot.save.v1';
 const VERSION = 2;
@@ -52,7 +53,7 @@ export function createGame() {
     antSerial:8, eggClock:0, generation:0, economyClock:0, deliveries:0, demand:{},
     satisfaction:newSatisfaction(), sector:createSector(), paper:newPaper(), relics:[], relicSerial:0,
     expedition:null, festivalUntil:0, hint:0, lastEvent:null, overflow:false, overflowShown:false,
-    diplomacy:newDiplomacy(), pendingRelic:null, quest:null, questNextAt:70, questSerial:0,
+    diplomacy:newDiplomacy(), pendingRelic:null, quest:null, questNextAt:70, questSerial:0, onboard:newOnboard(),
     snapshots:[], stamps:defaultStamps(), post:newPost(), undo:[], flashUntil:0,
     settings:{ speed:1,sound:false,language:'ko',paused:false,vibration:true,floaters:true,events:true },
   };

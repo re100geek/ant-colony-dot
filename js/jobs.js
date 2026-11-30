@@ -203,8 +203,10 @@ export function updateJobs(state, emit, notify, openPanel) {
   updateEmergency(state, emit, notify);
   updatePaper(state,{emit,notify,openPanel});
   finishExpedition(state, openPanel, notify);
+  // 목표 배너가 안내 중이면 예전 소개 토스트를 겹쳐 띄우지 않는다
   const messages = ['introBlueprint', 'introStats', 'introPaper'];
-  if (state.hint < messages.length && state.time >= [5, 35, 65][state.hint]) {
+  const guiding = state.onboard && !state.onboard.done && !state.onboard.closed;
+  if (!guiding && state.hint < messages.length && state.time >= [5, 35, 65][state.hint]) {
     notify(messages[state.hint++]);
-  }
+  } else if (guiding) state.hint = messages.length;
 }
