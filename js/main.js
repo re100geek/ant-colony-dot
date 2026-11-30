@@ -438,7 +438,7 @@ function onVisibility() {
     const away=Math.max(0,(Date.now()-hiddenAt)/1000);
     const reward=offlineReward(state,away);
     hiddenAt = null;
-    if (reward) ui.notify('offline', reward, 5000);
+    if (reward) ui.offline(reward);
     resumePaper(state,away,paperServices());
     persistSoon();
   }
@@ -465,7 +465,7 @@ addEventListener('pagehide', () => {
   if (hiddenAt === null) flushSave(true);
 });
 if (loaded.message) ui.notify(loaded.message, {}, 5000);
-if (loaded.reward) ui.notify('offline', loaded.reward, 5000);
+if (loaded.reward) ui.offline(loaded.reward);
 if(loaded.away)resumePaper(state,loaded.away,paperServices());
 persistSoon();
 if (new URLSearchParams(location.search).get('debug') === '1') {
@@ -474,6 +474,7 @@ if (new URLSearchParams(location.search).get('debug') === '1') {
     open:(name)=>ui.open(name), place:(type,x,y)=>ui.place(type,x,y,true),
     rally:()=>rally(state), spawnRaid:(kind,tile)=>spawnRaid(state,kind,tile),
     focusTile, spend:(n)=>spend(state,n), queue:(tile)=>queueDig(state.world,tile,state.stock.seed),
+    mode:()=>ui.selection(),
     simulate, feedback:(dt)=>advanceFeedback(state,dt), updateUi:()=>ui.update(performance.now(),false),
     resize:()=>{resize();constrainView();},
   });

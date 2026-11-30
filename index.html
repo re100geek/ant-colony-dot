@@ -46,6 +46,13 @@
       <aside id="event-feed" class="event-feed px px-cut" role="status" hidden></aside>
       <p id="toast" role="status" aria-live="polite" hidden></p>
 
+      <section id="return" class="return px px-cut" aria-labelledby="return-title" hidden>
+        <div class="return-head"><h2 id="return-title"></h2><small id="return-away"></small></div>
+        <ul id="return-rows" class="return-rows"></ul>
+        <p id="return-note" class="return-note" data-got="false"></p>
+        <button id="return-claim" class="return-claim"></button>
+      </section>
+
       <section id="sheet" class="sheet px px-cut" aria-labelledby="sheet-title" hidden>
         <div class="sheet-heading"><h2 id="sheet-title"></h2><button id="close-sheet" data-text="close"></button></div>
         <div id="sheet-content"></div>
@@ -67,6 +74,6 @@
       </nav>
     </footer>
   </main>
-  <script type="module" src="./js/main.js?v=20261130v4"></script>
+  <script type="module" src="./js/main.js?v=20261201r2"></script>
 </body>
 </html>

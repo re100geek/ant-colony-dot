@@ -26,6 +26,7 @@ export const EGG_TIME = 12;
 export const HATCH_TIME = 60;
 export const GROW_TIME = 120;
 export const OFFLINE_CAP = 8 * 3600;
+export const OFFLINE_BONUS = 0.15;
 export const SAVE_INTERVAL = 5;
 export const FOODS = ['seed', 'leaf', 'sugar', 'nectar'];
 export const index = (x, y) => y * COLS + x;

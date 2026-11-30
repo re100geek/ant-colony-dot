@@ -1,7 +1,7 @@
 import { float, feedbackText, detectShortage } from './feedback.js';
 import { roomSpot } from './world.js';
 import { jarBonus, winterRate, ecologicalOutput } from './ecology.js';
-import { EGG_TIME, OFFLINE_CAP, GOODS, TIERS, ERAS, ROOMS, clamp } from './config.js';
+import { EGG_TIME, OFFLINE_CAP, OFFLINE_BONUS, GOODS, TIERS, ERAS, ROOMS, clamp } from './config.js';
 
 import { relicEffect, synergy, siloFactor, productionPay, tradeFactor } from './expansion.js';
 
@@ -209,12 +209,14 @@ export function produce(state, dt, notify) {
   }
 }
 
+// 재접속 카드가 '얼마나 쌓였는지' 한눈에 보여 줄 수 있게 항목별 수치를 함께 돌려준다
 export function offlineReward(state, seconds) {
   const minutes = Math.min(OFFLINE_CAP, Math.max(0, seconds)) / 60;
   if (minutes < 1) return null;
   const drops = Math.floor(Math.max(0, income(state).net) * minutes);
   state.drops += drops;
-  addSeeds(state, Math.floor(minutes * (1 + totalLevel(state.world, 'mushroom') * 2)));
+  const seeds = Math.floor(minutes * (1 + totalLevel(state.world, 'mushroom') * 2));
+  addSeeds(state, seeds);
   let resin = 0;
   for (const key of ['resin', 'hops']) {
     const level = totalLevel(state.sector, key === 'resin' ? 'resin' : 'hopfield');
@@ -224,11 +226,23 @@ export function offlineReward(state, seconds) {
     if (key === 'resin') resin = accepted;
     state.sector.stock[key] = Math.min(300, made - moved);
   }
+  let eggs = 0;
   for(const tier of [1,2,3]) {
     if(satisfaction(state,tier)<0.6) continue;
     const slots=capacityFor(state.world,tier)-state.ants.filter((a)=>a.tier===tier).length-state.young.filter((a)=>a.tier===tier).length;
     const count=Math.min(slots,Math.floor(minutes*60/EGG_TIME));
     for(let i=0;i<count;i++) state.young.push({tier,age:Math.min(179,minutes*60-(i+1)*EGG_TIME)});
+    eggs += count;
   }
-  return { n: drops, m: resin };
+  return { n: drops, m: resin, s: seeds, e: eggs, minutes: Math.floor(minutes) };
+}
+
+// 카드에서 '받기'를 누를 때만 주는 체감 보너스 — 쌓인 양에 비례하고 최소 1
+export const offlineBonus = (reward) => Math.max(1,
+  Math.floor((reward?.n ?? 0) * OFFLINE_BONUS) + Math.floor((reward?.minutes ?? 0) / 30));
+
+export function claimOfflineBonus(state, reward) {
+  const bonus = offlineBonus(reward);
+  state.drops = Math.max(0, state.drops + bonus);
+  return bonus;
 }

@@ -54,6 +54,7 @@ export function createGame() {
     satisfaction:newSatisfaction(), sector:createSector(), paper:newPaper(), relics:[], relicSerial:0,
     expedition:null, festivalUntil:0, hint:0, lastEvent:null, overflow:false, overflowShown:false,
     diplomacy:newDiplomacy(), pendingRelic:null, quest:null, questNextAt:70, questSerial:0, onboard:newOnboard(),
+    questsDone:0, trips:0,
     snapshots:[], stamps:defaultStamps(), post:newPost(), undo:[], flashUntil:0,
     settings:{ speed:1,sound:false,language:'ko',paused:false,vibration:true,floaters:true,events:true },
   };

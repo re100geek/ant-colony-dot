@@ -81,6 +81,7 @@ function restorePaper(state,data) {
   state.paper={...state.paper,issue:p.issue,nextAt:p.nextAt,open:yes(p.open),
     auto:['off','plain','edit'].includes(p.auto)?p.auto:'off',
     trust:int(p.trust,0,3)?p.trust:3,buff:['plain','edited'].includes(p.buff)?p.buff:null,
+    published:int(p.published)?p.published:0,
     articles:sample(p.articles,3).filter((a)=>a&&keys.includes(a.key)).map((a)=>({
       key:a.key,good:Object.hasOwn(GOODS,a.good)?a.good:'seed',ants:int(a.ants,-1000,1000)?a.ants:0,
       rooms:int(a.rooms,-1000,1000)?a.rooms:0,era:int(a.era,1,4)?a.era:1,
@@ -150,7 +151,7 @@ export function restoreExtras(state,data) {
   const o=data.onboard;
   if (o && typeof o==='object') state.onboard={step:int(o.step,0,4)?o.step:0,dug:int(o.dug,0,6)?o.dug:0,
     closed:yes(o.closed),done:yes(o.done),statsOpened:yes(o.statsOpened),celebrateUntil:0};
-  for (const key of ['deliveries','hint','questSerial']) if (int(data[key])) state[key]=data[key];
+  for (const key of ['deliveries','hint','questSerial','questsDone','trips']) if (int(data[key])) state[key]=data[key];
   for (const key of ['festivalUntil','questNextAt']) if (finite(data[key])) state[key]=data[key];
   for (const [tier,needs] of Object.entries(state.satisfaction)) for (const key of Object.keys(needs)) {
     const value=data.satisfaction?.[tier]?.[key];
@@ -163,7 +164,8 @@ export function restoreExtras(state,data) {
 }
 export function saveExtras(state) {
   const keys=['era','paper','sector','relics','pendingRelic','expedition','diplomacy','quest','questNextAt','questSerial',
-    'snapshots','stamps','post','satisfaction','demand','deliveries','festivalUntil','hint','onboard'];
+    'snapshots','stamps','post','satisfaction','demand','deliveries','festivalUntil','hint','onboard',
+    'questsDone','trips'];
   return {...Object.fromEntries(keys.map((k)=>[k,state[k]])),modules:state.world.modules,
     emergency:state.world.emergency,raid:state.world.raid,hadMold:state.world.hadMold};
 }

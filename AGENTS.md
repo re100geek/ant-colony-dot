@@ -89,3 +89,12 @@
 - 카메라 세로 클램프는 `-bandTop ≤ camera.y ≤ h - bandBottom`이다. 이 범위를 뒤집으면 심층을 볼 수 없다.
 - 가로 844×390에서 경보 바·목표 배너·알림·시트가 서로 겹치지 않는지, HUD 두 줄이 잘리지 않는지 스크린샷으로 확인한다. 세로 390×844에서는 목표 배너가 두 줄로 늘어나도 목표 문구가 잘리지 않아야 한다.
 - 확인 절차: 새 게임 → 목표 4단계 완료와 새로고침 유지, HUD 칩 → 부족분 → 생산방 이동, 입구 침입자 전투(체력 눈금·숫자), 심층 3종(지하수·호박·지네) 처리, 외교 흡수, 타임랩스 재생. 각 단계에서 콘솔 에러 0건을 확인한다.
+
+## v4.1 운영 규칙
+
+- 재접속 카드는 `offline-card.js` 하나가 맡는다. 보상 수치는 `economy.js`의 `offlineReward`(n·m·s·e·minutes)와 `claimOfflineBonus`, 비율은 `config.js`의 `OFFLINE_BONUS`만 고친다. 카드가 떠 있는 동안 자동 패널은 `ui.autoPanel`이 미룬다.
+- 목표는 `goals.js`의 `GOAL_CHAIN`에만 추가한다. 완료 판정은 저장되는 상태(지어진 방, `questsDone`, `paper.published`, 업적 수, `relics[].equipped`, `trips`, 개미 수)로만 하고 화면 표시로 판정하지 않는다. 시대 해금(`era`)보다 앞선 단계는 건너뛴다.
+- 유물은 `equipRelic`(토글)과 `swapRelic`(슬롯 교체)을 구분해 쓴다. 방 시트의 유물 줄은 `ui-sheets.js`의 `relicStrip` 하나만 쓴다.
+- `ui.js`·`ui-hud.js`·`ui-goal.js`·`ui-sheets.js`, `render.js`·`render-terrain.js`·`render-world.js`는 각각 500줄 이하를 유지한다. 렌더 모듈은 상태를 바꾸지 않는다.
+- 가로 844×390에서 HUD 패널 버튼의 히트 영역 40×40, 콘솔 36px, 사이드바 40px를 유지한다. 시트가 열리면 알림은 왼쪽 아래로 내려 시트를 가리지 않는다.
+- 새 저장 필드는 `save-extras.js`에서 타입·범위를 검사하고 `saveExtras`의 키 목록에 넣는다.

@@ -35,6 +35,24 @@ export function winRelic(state, key) {
   return relic;
 }
 
+// 원탭 장착: 슬롯이 차 있으면 쓰던 유물을 내리고 새 유물로 바꾼다(단계 축소)
+export function swapRelic(state, relic, target) {
+  if (!relic) return 'relicBusy';
+  if (relic.equipped) return equipRelic(state, relic, target);
+  if (target.kind === 'expedition' && !RELICS[relic.key][2].expedition) return 'relicBusy';
+  const slots = target.kind === 'expedition' && relic.key === 'compass' ? 2 : 1;
+  const current = state.relics.filter((r) => r.equipped?.kind === target.kind &&
+    r.equipped.roomId === target.roomId);
+  let swapped = false;
+  while (current.length >= slots) {
+    const out = current.shift();
+    out.equipped = null;
+    swapped = true;
+  }
+  relic.equipped = target;
+  return swapped ? 'relicSwapped' : 'relicEquipped';
+}
+
 export function equipRelic(state, relic, target) {
   if (relic.equipped) {
     if (relic.equipped.kind !== target.kind || relic.equipped.roomId !== target.roomId) return 'relicBusy';
@@ -300,6 +318,7 @@ export function completeQuest(state,room,notify,emit) {
     badge(state,'album');
     emit('hatch');
   }
+  state.questsDone=(state.questsDone??0)+1;
   notify(quest.kind==='snapshot'?'photoDone':'findDone',{n:quest.reward});
   state.quest=null;
 }

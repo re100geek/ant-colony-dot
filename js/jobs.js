@@ -9,7 +9,7 @@ import { RELICS, winRelic, relicEffect, markRaidLoss } from './expansion.js';
 
 export const DESTINATIONS = ['moss', 'shell', 'creek'];
 export const STANCES = ['push', 'salvage'];
-export const newPaper = () => ({ nextAt: PAPER_PERIOD, issue: 0, open: false, trust: 3, buff: null, auto: 'off',
+export const newPaper = () => ({ nextAt: PAPER_PERIOD, issue: 0, open: false, trust: 3, buff: null, auto: 'off', published: 0,
   articles: [], prior: { ants: 8, era: 1, rooms: 1 } });
 export const paperPrice = (state) => state.era === 4 ? 10 : 12;
 
@@ -22,6 +22,7 @@ export function publishPaper(state, mode, quiet=false) {
     paper.trust--;
   } else paper.trust = Math.min(3, paper.trust + 1);
   paper.buff = mode;
+  paper.published = (paper.published ?? 0) + 1;
   paper.open = false;
   delete state.fx.badges.paper;
   return mode === 'edited' ? 'paperEdited' : 'paperPlain';
@@ -107,6 +108,7 @@ function finishExpedition(state, openPanel, notify) {
   const relic = 0.25 + (state.diplomacy.neighbors.some((n)=>n.state==='ally') ? 0.05 : 0) + (trip.stance === 'salvage' ? 0.15 : 0) + (trip.destination === 'shell' ? 0.10 : 0) -
     (trip.destination === 'moss' ? 0.08 : 0);
   trip.status = 'done';
+  state.trips = (state.trips ?? 0) + 1;
   state.dna+=2;
   if (roll < risk) {
     const ant = state.ants.find((a) => a.tier === 1) ?? state.ants[0];

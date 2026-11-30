@@ -1,6 +1,6 @@
 // ?debug=1 에서만 붙는 검증용 API — 게임 상태를 읽고 같은 경로로 조작한다
 import { GOODS, DIG_COST, index, inside } from './config.js';
-import { addGood } from './economy.js';
+import { addGood, upgrade } from './economy.js';
 
 export function installDebug(api) {
   const state = api.getState;
@@ -16,6 +16,7 @@ export function installDebug(api) {
       return Object.hasOwn(GOODS, good) ? addGood(s, good, n) : 0;
     },
     openPanel: (name) => api.open(name),
+    mode: () => api.mode?.() ?? null,
     look(x, y) {
       if (!inside(x, y)) return null;
       api.focusTile(index(x, y));
@@ -37,6 +38,14 @@ export function installDebug(api) {
       const guards = state().ants.slice(0, n);
       for (const ant of guards) { ant.tier = 2; ant.role = 'soldier'; }
       return guards.map((ant) => ant.id);
+    },
+    // 방 목록·레벨업: 유물 슬롯처럼 방 레벨에 달린 기능을 검증할 때 쓴다
+    rooms() {
+      return state().world.rooms.map(({ id, type, level, x, y }) => ({ id, type, level, x, y }));
+    },
+    levelUp(id) {
+      const room = state().world.rooms.find((item) => item.id === id);
+      return room ? upgrade(state(), room) : 'noRoom';
     },
     place(type, x, y) {
       if (!Number.isInteger(x) || !Number.isInteger(y) || !inside(x, y)) return { error: 'needsSpace' };
