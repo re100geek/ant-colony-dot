@@ -33,6 +33,8 @@ export const strings = {
   lowNeeds:['아직 만족도가 부족합니다','Required satisfaction is too low'],
   upgraded:['레벨을 올렸습니다','Room upgraded'],promoted:['주거 계급을 올렸습니다','Residence promoted'],
   maxLevel:['최대 레벨입니다','Maximum level'],upgradeUnavailable:['승급할 수 없습니다','Promotion unavailable'],
+  roomStalled:['멈춤 · {goods} 없음','Stalled · no {goods}'],roomStalledShort:['투입 물품이 없어 멈췄습니다','No input goods, production stopped'],
+  seeShortage:['부족분 보기','See shortage'],
   here:['먹이 위치를 표시했습니다','Food marked'],saved:['저장했습니다','Colony saved'],
   saveRecovered:['저장을 복구할 수 없어 새 개미집을 열었습니다','Save unreadable. A new colony is ready.'],
   saveUnavailable:['저장 공간을 사용할 수 없습니다','Storage is unavailable'],fresh:['새 개미집을 열었습니다','A new colony is ready'],

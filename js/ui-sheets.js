@@ -29,9 +29,19 @@ function relicStrip(api, room) {
 }
 
 export function sheetRoom(api, room) {
-  const {s,content,t,name,open,choose,act,close,redo:refresh,money,pair,line,button}=api;
+  const {s,content,t,name,open,choose,act,close,redo:refresh,money,pair,line,button,good}=api;
   const controls=el('div',undefined,'actions');
   content.append(icon(room.type+'Mark',36,26,3));
+  // 멈춘 방은 이유를 여기서 바로 보여 주고, 부족한 물품 화면으로 한 번에 넘긴다
+  const recipe=ROOMS[room.type]?.recipe;
+  if (recipe && !blueprint(room) && room.stalled && (room.mode??'normal')!=='idle') {
+    const missing=Object.keys(recipe.input).filter((key)=>s.stock[key]<1);
+    const box=el('div',undefined,'block warn-block');
+    box.append(el('p',missing.length?t('roomStalled',{goods:missing.map((key)=>good(key)).join(', ')}):
+      t('roomStalledShort'),'warn'));
+    if (missing.length) box.append(pair('seeShortage',()=>open('shortage',missing[0]),'see-shortage'));
+    content.append(box);
+  }
   if (room.type!=='queen' && !blueprint(room)) {
     for (const key of ['normal','idle','overtime']) {
       const b=pair(key,()=>{room.mode=key;act(null,refresh);},'mode-'+key);
