@@ -203,7 +203,6 @@ Object.assign(art, {
   decoEggPile:[ '..b..b..', '.bba.bb.', '.aaaaaa.', '..aaaa..' ],
   decoPillow:[ '.bbb.', 'baaab', '.bbb.' ],
   decoLamp:[ '..4..', '.a9a.', '.999.', '.aaa.', '..4..' ],
-  decoFungus:[ '.mm.mm.', 'mbbmbbm', '.9..9..', '.9..9..', '..9..9.' ],
   decoThrone:[ '5555555555', '5aaaaaaaa5', '5a555555a5', '5a500005a5', '5a555555a5', '5a999999a5', '5555555555', '5777777775', '7777777777' ],
 });
 
