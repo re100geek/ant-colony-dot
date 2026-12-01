@@ -1,4 +1,4 @@
-import { float, feedbackText } from './feedback.js';
+import { float, feedbackText, shake } from './feedback.js';
 import { COLS, ENTRY, OPEN, SURFACE, SIZE, index, column, row } from './config.js';
 import { adjacent, burst } from './world.js';
 import { createAnt } from './ants.js';
@@ -78,7 +78,9 @@ export function strikeRaid(state,ant,emit) {
   raid.damage=damage;raid.damageAt=state.time;
   if(state.world.emergency)state.world.emergency.health=raid.hp;
   float(state,raid.tile,'−'+damage,'cost');
-  emit('combat');
+  // 가위턱·산성 연구로 피해가 클수록 더 크게 흔들린다
+  shake(state,damage>=2?2:1);
+  emit('hit');
 }
 
 function steal(state,raid) {
@@ -127,6 +129,7 @@ export function updateRaid(state,notify,emit) {
     try {
       if(won) {
         burst(world,raid.tile,time,'dust');state.drops+=5;
+        shake(state,3);
         float(state,raid.tile,feedbackText(state,'fxVictory'),'cost');
         float(state,raid.tile,'+5','income');
         notify('raidWon');emit('coin');

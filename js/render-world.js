@@ -9,6 +9,7 @@ import {
 } from './config.js';
 import { noise, roomSpot } from './world.js';
 import { drawSprite } from './sprites.js';
+import { drawRoomInterior } from './room-art.js';
 
 export function weatherAt(seed, time) {
   const phase = Math.floor(time / 72);
@@ -23,8 +24,8 @@ export function drawRooms(ctx,state,visualTime) {
   for (const room of world.rooms) {
     const [x, y] = center(roomSpot(room));
     if (blueprint(room)) {ctx.globalAlpha=0.35;drawSprite(ctx,room.type+'Mark',x-3,y-3);ctx.globalAlpha=1;continue;}
-    // 방 표식은 2배로 그려 24×16 칸 안에서도 무엇인지 읽히게
-    drawSprite(ctx,room.type+'Mark',x-7,y-5,false,2);
+    // 방은 실내(벽·바닥·집기)를 그려 종류가 한눈에 읽히게 한다
+    drawRoomInterior(ctx,room,visualTime);
     if(room.flashUntil>state.time) {
       const left=room.x*TILE,top=room.y*TILE;
       ctx.fillStyle=palette[11];
@@ -39,9 +40,6 @@ export function drawRooms(ctx,state,visualTime) {
     if (sy.speed || sy.queen || sy.rest || state.relics.some((r)=>r.equipped?.roomId===room.id)) {
       ctx.fillStyle=palette[20];ctx.fillRect(x-4,y-5,2,1);
     }
-    if (room.mode==='idle'||room.mode==='overtime') {
-      ctx.fillStyle=palette[room.mode==='idle'?16:10];ctx.fillRect(x+6,y-5,2,1);
-    }
     if (state.quest?.target===room.id && Math.floor(time*4)%2) {
       ctx.fillStyle=palette[11];ctx.fillRect(x-8,y-3,1,1);ctx.fillRect(x-6,y-5,1,1);
     }
@@ -52,7 +50,8 @@ export function drawRooms(ctx,state,visualTime) {
     if (room.type === 'queen') {
       const phase = time % 25;
       const offset = phase > 20 ? Math.max(0, 4 - Math.abs(phase - 22.5) * 2) : 0;
-      drawSprite(ctx, 'queen', x - 6 + offset, y + 1, phase > 22.5);
+      // 여왕은 왕좌 위에 앉는다 — 집기와 겹쳐도 실루엣이 남게 2px 내려 그린다
+      drawSprite(ctx, 'queen', x - 6 + offset, y + 3, phase > 22.5);
     }
   }
   const cradle = world.rooms.find((room) => room.type === 'nursery' && !blueprint(room)) ?? world.rooms[0];

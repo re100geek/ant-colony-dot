@@ -24,6 +24,8 @@ function syncButtons() {
 }
 function fillHud(s) {
   const [a,b,c]=[1,2,3].map((tier)=>s.ants.filter((ant)=>ant.tier===tier).length);
+  // 투입재가 없어 멈춘 생산방 수 — 통계 버튼에 숫자로 띄워 화면에서 바로 알 수 있게
+  const stalled=s.world.rooms.filter((r)=>ROOMS[r.type]?.recipe&&r.state!=='blueprint'&&r.stalled&&r.mode!=='idle').length;
   txt(byId('era'),t('era'+s.era));byId('era').dataset.era=s.era;
   const net=s.stats.net;
   hudChip(byId('net'),'resDrops',t('drops'),String(Math.floor(s.drops)),
@@ -39,8 +41,9 @@ function fillHud(s) {
     const key=node.dataset.panel;
     node.disabled=['expedition','sector'].includes(key)&&s.era<2;
     node.dataset.new=String(key==='paper'&&s.paper.open);
+    if(key==='stats')node.dataset.stalled=String(stalled);
     const extra=key==='paper'&&s.paper.open?' !':key==='expedition'&&s.expedition?.status==='travel'?
-      ' '+Math.ceil(s.expedition.end-s.time):'';
+      ' '+Math.ceil(s.expedition.end-s.time):key==='stats'&&stalled?' '+stalled:'';
     decorateButton(node,{stats:'uiStats',paper:'uiPaper',expedition:'uiExped',sector:'uiSector'}[key],t(key)+extra,true,false);
     node.title=t(key)+extra;
   }

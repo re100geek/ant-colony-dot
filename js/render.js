@@ -1,4 +1,5 @@
 import { drawFloaters, drawPings, drawRipples, drawConfirm } from './feedback-render.js';
+import { shakeOffset } from './feedback.js';
 import { drawGuides } from './guides.js';
 import { WIDTH, HEIGHT, SURFACE, TILE, clamp, palette } from './config.js';
 import { SCENERY_PAD, createRenderer, paintTerrain, patchTerrain } from './render-terrain.js';
@@ -93,8 +94,10 @@ export function render(renderer, state, camera, visualTime, preview) {
   ctx.fillStyle = palette[1];
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const scale = camera.scale;
+  // 타격 순간에는 월드만 정수 픽셀만큼 흔들어 타격감을 준다(HUD는 고정)
+  const tremble = shakeOffset(state);
   ctx.save();
-  ctx.setTransform(scale, 0, 0, scale, -Math.round(camera.x) * scale, -Math.round(camera.y) * scale);
+  ctx.setTransform(scale, 0, 0, scale, (-Math.round(camera.x) + tremble.x) * scale, (-Math.round(camera.y) + tremble.y) * scale);
   if(camera.sector) {renderSector(ctx,state,renderer.mossFill);drawGuides(ctx,state,preview,visualTime,true);
     drawRipples(ctx,state);drawConfirm(ctx,state);ctx.restore();return;}
   fillSurroundings(renderer, camera, scale);
@@ -116,6 +119,6 @@ export function render(renderer, state, camera, visualTime, preview) {
   drawConfirm(ctx,state);
   drawFloaters(ctx,state);
   ctx.restore();
-  raidHUD(ctx,state,camera);
+  raidHUD(ctx,state,tremble.x||tremble.y?{...camera,x:camera.x-tremble.x,y:camera.y-tremble.y}:camera);
   drawPings(ctx,state,camera,canvas);
 }

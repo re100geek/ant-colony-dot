@@ -45,6 +45,29 @@ export function advanceFeedback(state,dt) {
   fx.active.until=fx.clock+fx.active.duration;
   if(fx.active.tile!==null)fx.pings=[{tile:fx.active.tile,at:fx.clock}];
 }
+// 타격·격퇴 순간 화면을 1~3px 흔든다(정수 픽셀만) — 손맛의 가장 큰 축
+// 시간은 fx.clock을 쓴다(속도 배수와 무관하게 실제 화면 시간)
+export function shake(state, power = 1) {
+  const fx = state.fx;
+  if (!fx) return;
+  if (fx.shakeAt !== undefined && fx.clock - fx.shakeAt < 0.18) {
+    fx.shakePower = Math.max(fx.shakePower ?? 1, power);
+    return;
+  }
+  fx.shakeAt = fx.clock;
+  fx.shakePower = power;
+}
+
+export function shakeOffset(state) {
+  const fx = state.fx;
+  if (!fx || !Number.isFinite(fx.shakeAt)) return { x: 0, y: 0 };
+  const left = 0.18 - (fx.clock - fx.shakeAt);
+  if (left <= 0) return { x: 0, y: 0 };
+  const step = Math.floor((0.18 - left) * 60);
+  const power = Math.min(3, Math.max(1, Math.round((fx.shakePower ?? 1) * (left / 0.18) + 0.4)));
+  return { x: (step % 2 ? 1 : -1) * power, y: (step % 4 < 2 ? -1 : 1) * (power > 1 ? 1 : 0) };
+}
+
 export function vibrate(state,cue) {
   if(!state.settings.vibration||!vibration[cue]||document.hidden||
      typeof navigator.vibrate!=='function'||navigator.userActivation?.hasBeenActive===false)return;

@@ -1,6 +1,6 @@
 const volume = 0.25;
 const repeatDelay = 0.08;
-const chips={build:[330,495],upgrade:[262,392,523],alert:[370,220],combat:[210,132],paper:[510,440,510],coin:[650,890]};
+const chips={build:[330,495],upgrade:[262,392,523],alert:[370,220],combat:[210,132],hit:[150,96],paper:[510,440,510],coin:[650,890]};
 
 
 export function createAudio() {
@@ -99,8 +99,19 @@ export function createAudio() {
       source.stop(at + 0.040);
     }
     if(chips[name]) {
-      const wave=['alert','combat'].includes(name)?'square':'triangle';
+      const wave=['alert','combat','hit'].includes(name)?'square':'triangle';
       chips[name].forEach((f,i)=>tone(f,at+i*0.011,0.010,0.09,wave));
+    }
+    if (name === 'hit') {
+      const crack = context.createBufferSource();
+      crack.buffer = noise;
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 900;
+      crack.connect(filter);
+      envelope(filter, at, 0.05, 0.16);
+      crack.start(at);
+      crack.stop(at + 0.05);
     }
     if (name === 'step') tone(135, at, 0.025, 0.014);
     if (name === 'hatch') tone(495, at, 0.13, 0.085);

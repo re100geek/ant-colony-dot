@@ -98,3 +98,13 @@
 - `ui.js`·`ui-hud.js`·`ui-goal.js`·`ui-sheets.js`, `render.js`·`render-terrain.js`·`render-world.js`는 각각 500줄 이하를 유지한다. 렌더 모듈은 상태를 바꾸지 않는다.
 - 가로 844×390에서 HUD 패널 버튼의 히트 영역 40×40, 콘솔 36px, 사이드바 40px를 유지한다. 시트가 열리면 알림은 왼쪽 아래로 내려 시트를 가리지 않는다.
 - 새 저장 필드는 `save-extras.js`에서 타입·범위를 검사하고 `saveExtras`의 키 목록에 넣는다.
+
+## v4.2 운영 규칙
+
+- 방 실내는 `room-art.js` 하나가 맡는다. 벽·널 천장·마루는 코드로 칠하고, 집기는 `sprites.js`의 `deco*` 배열만 쓴다. 새 방 종류를 추가하면 `DECOR`에 한 줄을 넣는다(없으면 빈 방으로 그려진다).
+- 상태 배지는 `room.stalled`(`economy.js`의 `processRooms`가 `operation()` 결과로 0.5초마다 갱신)와 `room.mode`만 보고 판정한다. 화면 표시로 상태를 만들지 않는다.
+- 흔들림은 `feedback.js`의 `shake(state, power)`와 `shakeOffset(state)`뿐이다. 시간은 `fx.clock`을 쓰고(게임 속도와 무관), `render.js`가 월드 변환에만 정수 픽셀로 더한다. HUD·시트는 흔들지 않는다.
+- 타격음은 `audio.js`의 `chips.hit`과 노이즈 크랙으로 낸다. `combat` 큐는 집결·경보에 남겨 둔다.
+- HUD의 멈춘 방 수는 `ui-hud.js`의 `fillHud`에서 `stalled`를 세어 `data-stalled`로만 표시한다. 상태를 저장하지 않는다.
+- 가로 844×390에서 목표 배너·알림·사이드바·시트가 서로 겹치지 않는지 자동 겹침 검사(사각형 교차)와 스크린샷으로 확인한다.
+- 새 집기 스프라이트는 24×16 방 안에서 바닥선(위에서 15px)에 앉는 높이로 만들고, 팔레트 24색 밖의 색을 쓰지 않는다.

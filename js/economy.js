@@ -111,6 +111,8 @@ function processRooms(state, dt, production, consumption, idle) {
     const recipe = ROOMS[room.type].recipe;
     if (!recipe || !built(room)) continue;
     const work = operation(state, room);
+    // 방 위 상태 배지가 쓸 값: 투입재가 없거나 멈춘 생산방을 화면에서 바로 알린다
+    room.stalled = !work;
     const silo = siloFactor(state,room,dt,consumption,Boolean(work));
     const multiplier = (productionFactor(state) + synergy(state.world,room).speed +
       relicEffect(state,'roomSpeed',room.id) + silo) * (room.mode==='overtime' ? 1.5 : 1);
