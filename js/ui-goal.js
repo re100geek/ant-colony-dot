@@ -119,5 +119,17 @@ export function createGoalBanner(ctx) {
     }
   }
 
-  return { fill };
+  // 세로 화면에서 배너가 두 줄로 늘어나면 알림·이벤트 피드가 그 아래로 내려가게 높이를 알려 준다
+  function syncHeight() {
+    const node = byId('goal');
+    const field = node.closest('.field');
+    if (!field) return;
+    const h = node.hidden ? 0 : node.offsetHeight + 6;
+    if (Number(field.dataset.goalH) === h) return;
+    field.dataset.goalH = String(h);
+    if (h) field.style.setProperty('--goal-h', h + 'px');
+    else field.style.removeProperty('--goal-h');
+  }
+
+  return { fill: (s) => { fill(s); syncHeight(); } };
 }
